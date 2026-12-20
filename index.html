@@ -166,6 +166,13 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .seg3 button{border-radius:12px;font-size:14px;font-weight:600;color:var(--mute);line-height:1.2;padding:6px}
 .seg3 button[aria-pressed=true]{background:var(--ink);color:#10201b}
 #srcMsg{font-size:14px;color:var(--mute);margin:8px 0 0}
+.meter{height:14px;border-radius:99px;background:#0f1f1a;overflow:hidden;margin-top:14px;border:1px solid #2b4a42}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--rh),var(--gold),var(--ember));transition:width .05s}
+.mrow{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:10px 0 14px}
+.mrow b{color:var(--ink);font-size:17px}
+#micGot.flash{color:var(--rh)}
+.sl{display:block;font-size:13px;color:var(--gold);margin-bottom:8px}
+.mnote{font-size:13px;color:var(--mute);margin:8px 0 0}
 .tog{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-bottom:1px solid #20392f}
 .tog span small{display:block;color:var(--mute);font-size:13px}
 .sw{flex:none;width:56px;height:32px;border-radius:99px;background:#2b4a42;position:relative;min-height:32px}
@@ -181,6 +188,13 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
   <div class="grp"><b>Como o app escuta você</b>
     <div class="seg3" id="srcSeg"><button data-src="midi">Cabo<br>(MIDI)</button><button data-src="mic">Microfone</button><button data-src="touch">Toque<br>na tela</button></div>
     <p id="srcMsg"></p>
+    <div id="micTest" class="hidden">
+      <div class="meter" aria-hidden="true"><i id="micLvl"></i></div>
+      <div class="mrow"><span>Ouvindo agora: <b id="micNow">—</b></span><span>Última nota: <b id="micGot">—</b></span></div>
+      <b class="sl">Sensibilidade</b>
+      <div class="seg3" id="sensSeg"><button data-s="baixa">Baixa</button><button data-s="media">Média</button><button data-s="alta">Alta</button></div>
+      <p class="mnote">Toque uma tecla de cada vez. Se o medidor mexe mas nenhuma nota aparece, suba a sensibilidade. Se aparecem notas sem você tocar, baixe.</p>
+    </div>
   </div>
   <div class="grp"><b>Na aula</b>
     <div class="tog"><span>Voz nas práticas<small>O app fala o dedo que você deve mexer.</small></span><button class="sw" role="switch" id="swVoice" aria-label="Voz nas práticas"></button></div>
@@ -204,7 +218,7 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .prog i{flex:1;height:8px;border-radius:99px;background:#24382f}
 .prog i.d{background:var(--rh)}
 .prog i.c{background:var(--ember)}
-#status{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px;white-space:nowrap}
+#status{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;min-height:44px}
 #status i{width:9px;height:9px;border-radius:50%;background:#6f8a81;display:inline-block}
 #status.on i{background:var(--rh)}
 #card{overflow:auto;padding:26px 20px 30px}
@@ -359,6 +373,7 @@ function streak(){const set=new Set(prog.days);let n=0;const d=new Date();if(!se
 
 /* ---------- som ---------- */
 let ac=null;
+addEventListener('pointerdown',()=>{if(ac&&ac.state!=='running')ac.resume();if(pendingSrc){const p=pendingSrc;pendingSrc=null;chooseSource(p)}},true);
 function audio(){if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}if(ac&&ac.state==='suspended')ac.resume();return ac}
 function tone(m,dur,vol=.28){
   const a=audio();if(!a)return;const t=a.currentTime,f=440*2**((m-69)/12);
@@ -388,10 +403,11 @@ function noteOn(m,src){
 }
 function noteOff(m,src){keys[m]?.classList.remove('on');handler?.off?.(m,src)}
 
-let midiAccess=null,micOn=false,an=null,micBuf=null;
+let midiAccess=null,micOn=false,an=null,micBuf=null,micStream=null,pendingSrc=null;
 function setStatus(on,txt){$('status').classList.toggle('on',on);$('statusTxt').textContent=txt}
 const SRC_MSG={touch:'Toque nas teclas da tela. No computador, as letras A S D F G H J K também tocam (Z e X mudam a oitava).'};
 async function chooseSource(src){
+  pendingSrc=null;if(src!=='mic'&&micStream){try{micStream.getTracks().forEach(t=>t.stop())}catch(e){}micStream=null;micOn=false}
   prog.src=src;save();renderSrc();const msg=t=>{$('srcMsg').textContent=t};
   if(src==='touch'){msg(SRC_MSG.touch);setStatus(true,'Toque');return}
   if(src==='midi'){
@@ -407,39 +423,47 @@ async function chooseSource(src){
   }
   if(src==='mic'){
     try{
-      const a=audio();
       const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-      const s=a.createMediaStreamSource(st);an=a.createAnalyser();an.fftSize=2048;s.connect(an);micBuf=new Float32Array(an.fftSize);micOn=true;
-      msg('Ouvindo pelo microfone. Toque uma nota de cada vez, com o volume do piano médio. O cabo é mais preciso.');setStatus(true,'Microfone');
-    }catch(e){micOn=false;msg('O microfone não foi liberado aqui. Na pré-visualização dentro do Claude ele fica bloqueado; funciona quando o app roda no seu próprio endereço.');setStatus(false,'Sem microfone')}
+      const a=audio();if(a.state!=='running'){try{await a.resume()}catch(e){}}
+      const s=a.createMediaStreamSource(st);an=a.createAnalyser();an.fftSize=4096;an.smoothingTimeConstant=0;s.connect(an);micBuf=new Float32Array(an.fftSize);micOn=true;micStream=st;
+      msg('Ouvindo pelo microfone. Toque uma tecla de cada vez e veja o medidor abaixo reagir. O cabo continua sendo o mais preciso.');setStatus(true,'Microfone');
+    }catch(e){micOn=false;msg(e&&e.name==='NotAllowedError'?'O iPad não deu permissão ao microfone. Em Ajustes do iPad › Safari › Microfone, escolha Permitir e tente de novo.':'O microfone não foi liberado aqui. Na pré-visualização dentro do Claude ele fica bloqueado; funciona no seu próprio endereço.');setStatus(false,'Sem microfone')}
+    renderMicTest();
   }
 }
 function onMidi(e){const [s,n,v]=e.data;const c=s&0xf0;if(c===0x90&&v>0)noteOn(n,'midi');else if(c===0x80||(c===0x90&&v===0))noteOff(n,'midi')}
-function yin(buf,sr){
+// detecção de altura (YIN), com limites que se adaptam ao ruído do ambiente
+function yin(buf,sr,gate){
   let rms=0;for(let i=0;i<buf.length;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/buf.length);
-  if(rms<.008)return[-1,rms];
-  const W=1024,maxT=Math.min(1000,Math.floor(sr/50)),minT=Math.floor(sr/1600),d=new Float32Array(maxT+2);
+  if(rms<gate)return[-1,rms];
+  const W=1024,maxT=Math.min(buf.length-W-2,Math.floor(sr/38)),minT=Math.floor(sr/2200),d=new Float32Array(maxT+2);
   for(let t=1;t<=maxT+1;t++){let s=0;for(let j=0;j<W;j++){const x=buf[j]-buf[j+t];s+=x*x}d[t]=s}
-  let run=0,tau=-1;const cm=new Float32Array(maxT+2);cm[0]=1;
+  let run=0,tau=-1,gmin=1,gt=-1;const cm=new Float32Array(maxT+2);cm[0]=1;
   for(let t=1;t<=maxT+1;t++){run+=d[t];cm[t]=run?d[t]*t/run:1}
-  for(let t=minT;t<=maxT;t++){if(cm[t]<.13){while(t+1<=maxT&&cm[t+1]<cm[t])t++;tau=t;break}}
+  for(let t=minT;t<=maxT;t++){if(cm[t]<gmin){gmin=cm[t];gt=t}if(cm[t]<.2){while(t+1<=maxT&&cm[t+1]<cm[t])t++;tau=t;break}}
+  if(tau<0&&gmin<.38)tau=gt;
   if(tau<2)return[-1,rms];
   const a=cm[tau-1],b=cm[tau],c=cm[tau+1],den=2*(2*b-a-c);const bt=den?tau+(c-a)/den:tau;
   return[sr/bt,rms];
 }
-const mic={hist:[],rmsHist:[],onsetAt:-1,consumed:true,last:-1,muteUntil:0};
+const SENS={baixa:2.5,media:1,alta:.4};
+const mic={hist:[],floor:.002,prev:0,onsetAt:-1,consumed:true,last:-1,muteUntil:0,level:0,heard:-1,heardAt:0,got:-1,gotAt:0};
 function micTick(now){
   if(!micOn||!an)return;
-  an.getFloatTimeDomainData(micBuf);const[f,rms]=yin(micBuf,ac.sampleRate);
-  const minR=Math.min(...mic.rmsHist,1);mic.rmsHist.push(rms);if(mic.rmsHist.length>6)mic.rmsHist.shift();
-  if(rms>.015&&rms>minR*2.2){mic.onsetAt=now;mic.consumed=false}
+  an.getFloatTimeDomainData(micBuf);const k=SENS[prog.sens||'media']||1;
+  const[f,rms]=yin(micBuf,ac.sampleRate,.0012*k);
+  mic.floor=rms<mic.floor?mic.floor*.85+rms*.15:mic.floor*.997+rms*.003;
+  mic.level=rms;const on=Math.max(.0035*k,mic.floor*2.5);
+  if(rms>on&&rms>mic.prev*1.3&&now-mic.onsetAt>80){mic.onsetAt=now;mic.consumed=false}
+  mic.prev=rms;
   const m=f>0?Math.round(69+12*Math.log2(f/440)):-1;
+  if(m>0&&rms>on){mic.heard=m;mic.heardAt=now}
   mic.hist.push(m);if(mic.hist.length>3)mic.hist.shift();
-  const stable=m>0&&mic.hist.length===3&&mic.hist.every(x=>x===m);
-  if(!stable){if(rms<.01)mic.last=-1;return}
-  if(now<mic.muteUntil)return;
-  const fresh=!mic.consumed&&now-mic.onsetAt<400;
-  if(fresh||(m!==mic.last&&rms>.02)){mic.consumed=true;mic.last=m;noteOn(m,'mic');setTimeout(()=>noteOff(m,'mic'),250)}
+  const stable=m>0&&mic.hist.length>=2&&mic.hist[mic.hist.length-2]===m;
+  if(!stable){if(rms<on*.6)mic.last=-1;return}
+  if(now<mic.muteUntil||rms<on*.8)return;
+  const fresh=!mic.consumed&&now-mic.onsetAt<450;
+  if(fresh||m!==mic.last){mic.consumed=true;mic.last=m;mic.got=m;mic.gotAt=now;noteOn(m,'mic');setTimeout(()=>noteOff(m,'mic'),250)}
 }
 const muteMic=ms=>{mic.muteUntil=performance.now()+ms};
 
@@ -547,8 +571,8 @@ const MAIN=[
    {type:'listen',title:'Grave e agudo',lead:'Do lado esquerdo do piano ficam os sons graves, grossos. Do lado direito, os agudos, finos. Ouça os dois e depois faça o teste.',rounds:8},
    {type:'info',title:'As teclas pretas são o seu mapa',ill:'mapgroups',lead:'As teclas pretas vêm em grupos de 2 e de 3, sempre alternando. Esse desenho se repete no piano inteiro. É olhando para ele que você vai se localizar.',
     tip:'Num piano de 88 teclas existem 7 grupos de 2 e 7 grupos de 3. A tecla preta solitária lá no canto esquerdo não conta.'},
-   {type:'find',what:'g2',title:'Ache os grupos de 2',lead:'Aperte cada grupo de 2 teclas pretas, no piano ou na tela. Pode apertar uma das teclas ou as duas juntas.'},
-   {type:'find',what:'g3',title:'Ache os grupos de 3',lead:'Agora os grupos de 3 teclas pretas.'}
+   {type:'find',what:'g2',title:'Ache os grupos de 2',lead:'Aperte cada grupo de 2 teclas pretas, no piano ou na tela. Pode apertar uma das teclas ou as duas juntas. No microfone, aperte só uma tecla de cada vez.'},
+   {type:'find',what:'g3',title:'Ache os grupos de 3',lead:'Agora os grupos de 3 teclas pretas. No microfone, uma tecla de cada vez.'}
   ]},
  {id:'a1p',num:'1.1',kind:'pratica',title:'Caça aos grupos',short:'Caça aos grupos',
   desc:'Passe a mão pelo teclado apertando todos os grupos de 2 teclas pretas e depois os de 3, até conseguir só pelo tato.',
@@ -850,17 +874,19 @@ RENDER.find=s=>{
   const startClock=()=>{if(s.timed&&!t0){t0=performance.now();clk=setInterval(()=>{$('clk').textContent=((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s'},100)}};
   handler={on:(m,src)=>{
     if(doneF)return;
-    if(isG){const id=groupOf(m);
+    if(isG){let id=groupOf(m);
+      if(src==='mic'&&id&&id[0]===s.what[1]&&found.has(id)){const rest=targets.filter(t=>!found.has(t));if(rest.length){const o=+id.split('-')[1];id=rest.sort((a,b)=>Math.abs(+a.split('-')[1]-o)-Math.abs(+b.split('-')[1]-o))[0]}}
       if(!id){if(!isBlack(m)){fs('Essa é uma tecla branca. Procure as pretas.','bad');map.flash(m,'bad')}return}
       if(id[0]!==s.what[1]){errs++;buzz();map.group(id,'bad');setTimeout(()=>map.group(id,'bad',false),400);fs(`Esse é um grupo de ${id[0]}.`,'bad');return}
       if(found.has(id)){fs('Esse grupo você já achou.');return}
       found.add(id);map.group(id,'ok');ding(found.size);cnt();fs(found.size<total?'Achou! Faltam '+(total-found.size)+'.':'','ok');if(found.size===total)finish();return}
     if(s.what==='C'){
       if(m%12!==0){errs++;buzz();map.flash(m,'bad');fs(`Essa é um ${NAMES[m%12]}. O Dó fica à esquerda do grupo de 2 pretas.`,'bad');return}
+      if(src==='mic'&&found.has(m)){const rest=targets.filter(t=>!found.has(t));if(rest.length)m=rest.sort((a,b)=>Math.abs(a-m)-Math.abs(b-m))[0]}
       startClock();if(found.has(m)){fs('Esse Dó você já achou.');return}
       found.add(m);map.add(m,'ok');ding(found.size);cnt();fs(found.size<total?'Achou! Faltam '+(total-found.size)+'.':'','ok');if(found.size===total)finish();return}
     const exp=s.seq[k].m;
-    if(m===exp){map.clear('ok');map.add(m,'ok');ding(k);k++;cnt();if(k===total){finish();return}fs(s.seq[k].t)}
+    if(m===exp||(src==='mic'&&m%12===exp%12)){map.clear('ok');map.add(m,'ok');ding(k);k++;cnt();if(k===total){finish();return}fs(s.seq[k].t)}
     else{errs++;buzz();map.flash(m,'bad');fs(m%12===0?'Esse é um Dó, mas não o pedido. '+s.seq[k].t+'.':'Essa nem é um Dó. Procure o grupo de 2 pretas.','bad')}
   }};
   $('hintB').onclick=()=>{
@@ -891,8 +917,10 @@ RENDER.sweep=s=>{
     if(streakC>=s.goal){doneS=true;upd();ss(s.goal>1?`Meta atingida: ${s.goal} passadas limpas seguidas!`:'Passada feita! Agora vamos de olhos fechados.','ok');complete(1);return}
     newPass();
   };
-  handler={on:m=>{
-    if(doneS)return;const id=groupOf(m);if(!id||id===ps.last)return;ps.last=id;
+  handler={on:(m,src)=>{
+    if(doneS)return;let id=groupOf(m);if(!id||id===ps.last)return;
+    if(src==='mic'&&id[0]===ps.ph)id=ps.ph+'-'+Math.min(7,ps.idx+1);
+    ps.last=id;
     const[t,o]=id.split('-').map(Number);
     if(t===+ps.ph&&o>ps.idx){
       if(o>ps.idx+1){ps.clean=false;buzz();ss(`Pulou ${o-ps.idx-1>1?'alguns grupos':'um grupo'}. A passada segue, mas não conta como limpa.`,'bad')}
@@ -1217,9 +1245,19 @@ const closeSheet=()=>$('sheetWrap').classList.add('hidden');
 $('sheetWrap').addEventListener('click',e=>{if(e.target.id==='sheetWrap')closeSheet()});
 
 /* ---- ajustes ---- */
+function renderMicTest(){$('micTest').classList.toggle('hidden',!(micOn&&prog.src==='mic'));document.querySelectorAll('#sensSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===(prog.sens||'media')))}
+document.querySelectorAll('#sensSeg button').forEach(b=>b.onclick=()=>{prog.sens=b.dataset.s;save();renderMicTest()});
+const noteName=m=>NAMES[m%12]+(Math.floor(m/12)-1);
+function micMeter(now){
+  if($('drawer').classList.contains('hidden')||!micOn)return;
+  const pct=Math.max(0,Math.min(1,(Math.log10(mic.level+1e-6)+3.6)/2.6))*100;$('micLvl').style.width=pct+'%';
+  $('micNow').textContent=now-mic.heardAt<300?noteName(mic.heard):'—';
+  const g=$('micGot');g.textContent=mic.got>0?noteName(mic.got):'—';g.classList.toggle('flash',now-mic.gotAt<400);
+}
 function renderSrc(){document.querySelectorAll('#srcSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.src===prog.src))}
 function renderToggles(){$('swVoice').setAttribute('aria-checked',!!prog.voice);$('swNames').setAttribute('aria-checked',!!prog.names);$('swUnlock').setAttribute('aria-checked',!!prog.unlockAll);$('kb').classList.toggle('nonames',!prog.names)}
-const openSettings=()=>{$('drawer').classList.remove('hidden');$('drawerWrap').classList.remove('hidden');renderSrc();renderToggles()};
+const openSettings=()=>{$('drawer').classList.remove('hidden');$('drawerWrap').classList.remove('hidden');renderSrc();renderToggles();renderMicTest()};
+$('status').onclick=openSettings;
 const closeSettings=()=>{$('drawer').classList.add('hidden');$('drawerWrap').classList.add('hidden');$('resetConfirm').classList.add('hidden')};
 $('openSettings').onclick=openSettings;$('closeSettings').onclick=closeSettings;$('drawerWrap').onclick=closeSettings;
 document.querySelectorAll('#srcSeg button').forEach(b=>b.onclick=()=>{audio();chooseSource(b.dataset.src)});
@@ -1230,13 +1268,13 @@ $('resetYes').onclick=()=>{prog.done={};prog.stars={};prog.days=[];prog.best={};
 /* ================= início ================= */
 const snap=()=>window.claude?.hot?.snapshot?.(()=>({lesson:run?run.L.id:null,step:run?Math.max(0,run.i):0}));
 let lastTs=0;
-function loop(ts){const dt=Math.min(.05,(ts-lastTs)/1000||0);lastTs=ts;micTick(ts);if(F&&F.running)tickFall(dt);if(F)drawFall();requestAnimationFrame(loop)}
+function loop(ts){const dt=Math.min(.05,(ts-lastTs)/1000||0);lastTs=ts;micTick(ts);micMeter(ts);if(F&&F.running)tickFall(dt);if(F)drawFall();requestAnimationFrame(loop)}
 buildScene();buildKeyboard();renderSrc();renderToggles();setStatus(true,'Toque');$('srcMsg').textContent=SRC_MSG.touch;renderHome();
-if(prog.src!=='touch'){$('srcMsg').textContent='Toque em "'+(prog.src==='midi'?'Cabo':'Microfone')+'" para reconectar.';prog.src='touch';renderSrc()}
+if(prog.src!=='touch'){pendingSrc=prog.src;$('srcMsg').textContent='Toque em qualquer lugar da tela para reativar o '+(prog.src==='midi'?'cabo':'microfone')+'.';setStatus(false,(prog.src==='midi'?'Cabo':'Microfone')+': toque para ativar')}
 const boot=d=>{if(d&&d.lesson){const L=[...MAIN,...EXTRAS].find(l=>l.id===d.lesson);if(L)openLesson(L,d.step||0)}};
 window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
 requestAnimationFrame(loop);
-if(location.search.includes('test'))window.__pt={noteOn,noteOff,get F(){return F},get run(){return run},MAIN};
+if(location.search.includes('test'))window.__pt={noteOn,noteOff,get F(){return F},get run(){return run},MAIN,mic,chooseSource,get micOn(){return micOn}};
 
 }
 
