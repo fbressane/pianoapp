@@ -105,9 +105,7 @@ button:focus-visible{outline:3px solid rgba(10,132,255,.5);outline-offset:2px}
       </div>
     </section>
 
-    <section><div class="sec"><span class="ey">Fase 0</span><h2>Zero absoluto.</h2><p>Corpo, teclado e tela: como sentar, onde pôr a mão e como ler o jogo.</p></div>
-      <div class="grid" id="lessons"></div></section>
-
+    <div id="phaseSecs"></div>
     <section><div class="sec"><span class="ey">Em breve</span><h2>Próximas fases.</h2></div>
       <div class="soon" id="locked"></div></section>
 
@@ -374,11 +372,11 @@ function say(t){if(!prog.voice||!('speechSynthesis' in window))return;try{speech
 
 /* ---------- entrada (cabo, microfone, toque) ---------- */
 let handler=null,curMap=null;
-function noteOn(m,src){
+function noteOn(m,src,vel){
   if(src==='touch')tone(m,.5);
   keys[m]?.classList.add('on');
   if(curMap){curMap.add(m,'on');setTimeout(()=>curMap&&curMap.rm(m,'on'),160)}
-  handler?.on?.(m,src);
+  handler?.on?.(m,src,vel);
 }
 function noteOff(m,src){keys[m]?.classList.remove('on');handler?.off?.(m,src)}
 
@@ -410,7 +408,7 @@ async function chooseSource(src){
     renderMicTest();
   }
 }
-function onMidi(e){const [s,n,v]=e.data;const c=s&0xf0;if(c===0x90&&v>0)noteOn(n,'midi');else if(c===0x80||(c===0x90&&v===0))noteOff(n,'midi')}
+function onMidi(e){const [s,n,v]=e.data;const c=s&0xf0;if(c===0x90&&v>0)noteOn(n,'midi',v);else if(c===0x80||(c===0x90&&v===0))noteOff(n,'midi')}
 // detecção de altura (YIN), com limites que se adaptam ao ruído do ambiente
 function yin(buf,sr,gate){
   let rms=0;for(let i=0;i<buf.length;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/buf.length);
@@ -446,9 +444,12 @@ function micTick(now){
 }
 const muteMic=ms=>{mic.muteUntil=performance.now()+ms};
 
-/* ---------- teclado de aula (Dó3 a Dó5) ---------- */
-const LO=48,HI=72;const keys={};
-function buildKeyboard(){
+/* ---------- teclado de aula (extensão variável, padrão Dó3 a Dó5) ---------- */
+let LO=48,HI=72;const keys={};
+const FLATS=['Dó','Ré♭','Ré','Mi♭','Mi','Fá','Sol♭','Sol','Lá♭','Lá','Si♭','Si'];
+function buildKeyboard(lo=48,hi=72){
+  if(lo===LO&&hi===HI&&Object.keys(keys).length)return;
+  LO=lo;HI=hi;for(const k in keys)delete keys[k];
   const kb=$('kb');kb.innerHTML='';const whites=[];for(let m=LO;m<=HI;m++)if(!isBlack(m))whites.push(m);
   const w=100/whites.length;
   for(let m=LO;m<=HI;m++){
@@ -458,11 +459,15 @@ function buildKeyboard(){
     el.innerHTML='<span class="f"></span><span class="nm">'+(isBlack(m)?'':NAMES[m%12])+'</span>';
     kb.appendChild(el);keys[m]=el;
   }
-  const down=new Map();
-  kb.addEventListener('pointerdown',e=>{const k=e.target.closest('.k');if(!k)return;e.preventDefault();try{kb.setPointerCapture(e.pointerId)}catch(_){}const m=+k.dataset.m;down.set(e.pointerId,m);audio();noteOn(m,'touch')});
+}
+function initKeyboard(){
+  const kb=$('kb'),down=new Map();
+  kb.addEventListener('pointerdown',e=>{const k=e.target.closest('.k');if(!k)return;e.preventDefault();try{kb.setPointerCapture(e.pointerId)}catch(_){}const m=+k.dataset.m;down.set(e.pointerId,m);audio();noteOn(m,'touch',90)});
   const up=e=>{const m=down.get(e.pointerId);if(m!=null){noteOff(m,'touch');down.delete(e.pointerId)}};
   kb.addEventListener('pointerup',up);kb.addEventListener('pointercancel',up);
+  buildKeyboard(48,72);
 }
+const rangeFor=ms=>{if(!ms.length)return[48,72];let lo=Math.min(...ms),hi=Math.max(...ms);lo-=lo%12;if(hi%12)hi+=12-hi%12;if(hi-lo<24){lo=Math.min(lo,48);hi=Math.max(hi,72);if(hi-lo<24)hi=lo+24}return[lo,hi]};
 function keyGeom(m){const el=keys[m];return{x:el.offsetLeft,w:el.offsetWidth,black:isBlack(m)}}
 function flashKey(m,cls,ms){const el=keys[m];if(!el)return;el.classList.add(cls);setTimeout(()=>el.classList.remove(cls),ms)}
 function paintKeys(tgt){for(const m in keys){const el=keys[m],n=tgt[m];el.classList.toggle('t-r',!!n&&n.h==='r');el.classList.toggle('t-l',!!n&&n.h==='l');const f=el.querySelector('.f');f.textContent=n?n.f:'';f.style.background=n?(n.h==='r'?RHC:LHC):'transparent'}}
@@ -536,7 +541,7 @@ const BALL_SVG=`<svg viewBox="0 0 320 220" aria-label="Mão curvada como se segu
 
 /* ================= aulas: Fase 0 ================= */
 const MAIN=[
- {id:'a1',num:'1',kind:'aula',title:'Postura, mão e o mapa do teclado',short:'Postura e mapa',
+ {id:'a1',phase:0,num:'1',kind:'aula',title:'Postura, mão e o mapa do teclado',short:'Postura e mapa',
   desc:'Como sentar, como curvar a mão e como o teclado se organiza: graves à esquerda, agudos à direita e as teclas pretas em grupos de 2 e 3.',
   steps:[
    {type:'info',title:'Como sentar',ill:'posture',lead:'Antes da primeira nota, o corpo. Uma boa postura evita dor e deixa os dedos livres. Faça cada item agora, sentado ao piano, e marque.',
@@ -551,7 +556,7 @@ const MAIN=[
    {type:'find',what:'g2',title:'Ache os grupos de 2',lead:'Aperte cada grupo de 2 teclas pretas, no piano ou na tela. Pode apertar uma das teclas ou as duas juntas. No microfone, aperte só uma tecla de cada vez.'},
    {type:'find',what:'g3',title:'Ache os grupos de 3',lead:'Agora os grupos de 3 teclas pretas. No microfone, uma tecla de cada vez.'}
   ]},
- {id:'a1p',num:'1.1',kind:'pratica',title:'Caça aos grupos',short:'Caça aos grupos',
+ {id:'a1p',phase:0,num:'1.1',kind:'pratica',title:'Caça aos grupos',short:'Caça aos grupos',
   desc:'Passe a mão pelo teclado apertando todos os grupos de 2 teclas pretas e depois os de 3, até conseguir só pelo tato.',
   meta:'3 passadas seguidas de olhos fechados, só pelo tato.',
   steps:[
@@ -560,7 +565,7 @@ const MAIN=[
    {type:'sweep',title:'Passada de aquecimento',lead:'Uma passada de olhos abertos, devagar. Sinta com a ponta dos dedos como os grupos de 2 e 3 são diferentes.',goal:1},
    {type:'sweep',title:'Agora de olhos fechados',lead:'Feche os olhos e guie-se pelo tato e pelos sinos. Se esbarrar no grupo errado, você ouve um som grave e a passada não conta.',goal:3,meta:true}
   ]},
- {id:'a2',num:'2',kind:'aula',title:'A casa (Dó central) e os números dos dedos',short:'Dó central e dedos',
+ {id:'a2',phase:0,num:'2',kind:'aula',title:'A casa (Dó central) e os números dos dedos',short:'Dó central e dedos',
   desc:'Todo Dó fica à esquerda de um grupo de 2 pretas. Você vai achar todos, encontrar o Dó central e decorar os números dos dedos.',
   steps:[
    {type:'info',title:'Onde mora o Dó',ill:'mapC',lead:'Todo Dó é a tecla branca logo à esquerda de um grupo de 2 pretas. Como os grupos se repetem, os Dós também: um piano de 88 teclas tem 8 Dós.'},
@@ -572,7 +577,7 @@ const MAIN=[
    {type:'fingers',mode:'name',title:'Qual é o número?',lead:'Um dedo vai acender. Responda o número dele.',n:8},
    {type:'fingers',mode:'tap',title:'Mostre o dedo',lead:'Agora o contrário: toque no dedo pedido.',n:8}
   ]},
- {id:'a2p',num:'2.1',kind:'pratica',title:'Reflexo de dedo',short:'Reflexo de dedo',
+ {id:'a2p',phase:0,num:'2.1',kind:'pratica',title:'Reflexo de dedo',short:'Reflexo de dedo',
   desc:'O app fala um número e uma mão. Você mexe só aquele dedo, apertando a tecla embaixo dele. Depois, uma corrida pelos Dós.',
   meta:'15 acertos seguidos sem hesitar.',
   steps:[
@@ -582,7 +587,7 @@ const MAIN=[
    {type:'reflex',title:'As duas mãos, sem ajuda',lead:'Agora sem os números nas teclas e com as duas mãos. Você tem 2,5 segundos para cada pedido.',hands:'both',goal:15,limit:2.5,help:false,meta:true},
    {type:'find',what:'C',timed:true,title:'Corrida dos Dós',lead:'Aperte os 8 Dós do piano o mais rápido que conseguir. O relógio começa no primeiro Dó.'}
   ]},
- {id:'a3',num:'3',kind:'aula',title:'Como ler a tela',short:'Como ler a tela',
+ {id:'a3',phase:0,num:'3',kind:'aula',title:'Como ler a tela',short:'Como ler a tela',
   desc:'Cores fixas por mão, números dos dedos e as 3 regras visuais: aperta quando a barra encosta, segura enquanto ela passa, solta no espaço vazio.',
   steps:[
    {type:'info',title:'Cores e números',ill:'demo',lead:'Verde é sempre a mão direita. Azul é sempre a esquerda. O número dentro da barra é o dedo. A barra cai até a linha em cima do teclado, e é aí que a nota acontece.'},
@@ -594,21 +599,22 @@ const MAIN=[
     text:'Agora você. As barras esperam você apertar. Depois, segure até a barra acabar e solte. O app avisa se você soltou cedo ou tarde.',
     r:'C4.1 -:1 C4.1:2 -:2 C4.1:4 -:2',l:'-:12 C3.5:2 -:2 C3.5:4 -:2',reps:2}
   ]},
- {id:'a3p',num:'3.1',kind:'pratica',title:'Teste de impacto',short:'Teste de impacto',
+ {id:'a3p',phase:0,num:'3.1',kind:'pratica',title:'Teste de impacto',short:'Teste de impacto',
   desc:'Uma nota só, o Dó central, a 50%. Primeiro no modo espera, depois contínuo, sem a música parar para você.',
   meta:'20 barras seguidas acertando a hora do impacto e da soltura.',
   steps:[
    {type:'fall',name:'No modo espera',rel:true,bpm:100,speed:.5,
     text:'Polegar direito no Dó central. As barras esperam você. Capriche na soltura: solte exatamente quando a barra terminar.',
     r:'C4.1 -:1 C4.1:2 -:1 C4.1 -:1 C4.1:4 -:1 C4.1:2 -:1 C4.1 C4.1 -:1 C4.1:3 -:1 C4.1:2'},
-   {type:'fall',name:'Contínuo: 20 seguidas',rel:true,cont:true,endless:true,goal:20,bpm:100,speed:.5,noListen:true,
-    text:'Agora a música não espera. Aperte quando a barra encostar e solte quando ela acabar. Cada barra certa soma na sequência; um erro zera. Meta: 20 seguidas.',meta:true}
+   {type:'fall',name:'Contínuo: 20 seguidas',rel:true,goal:20,bpm:100,speed:.5,noListen:true,gen:{pool:[[60,1,'r']],durs:[1,1,2,2,3,4],rests:[1,1,2]},
+    text:'Agora a música não espera. Aperte quando a barra encostar e solte quando ela acabar. Cada barra certa soma na sequência; um erro zera.',meta:true}
   ]}
 ];
 const PHASES=[
- {n:1,title:'Mão direita',d:'Três dedos, depois cinco, notas longas e curtas, saltos e o primeiro ritmo de valsa.',steps:14},
- {n:2,title:'Mão esquerda e as duas juntas',d:'O efeito espelho, o ping-pong entre as mãos e a sincronia das duas.',steps:14},
- {n:3,title:'Saindo da gaiola',d:'Esticar a mão, perder o medo das teclas pretas e a passagem do polegar.',steps:14},
+ {n:0,title:'Zero absoluto.',d:'Corpo, teclado e tela: como sentar, onde pôr a mão e como ler o jogo.'},
+ {n:1,title:'Mão direita.',d:'Três dedos, depois cinco, barras curtas e longas, saltos, colcheias e valsa.',steps:14},
+ {n:2,title:'Mão esquerda e as duas juntas.',d:'O efeito espelho, o ping-pong entre as mãos e a sincronia das duas.',steps:14},
+ {n:3,title:'Saindo da gaiola.',d:'Esticar a mão, perder o medo das teclas pretas, novas posições e a passagem do polegar.',steps:14},
  {n:4,title:'Acordes, moldes e arpejos',d:'Enxergar blocos de 3 teclas, acordes maiores e menores, inversões e cascatas.',steps:14},
  {n:5,title:'Musicalidade e pedal',d:'Volume, levada de balada, contratempo e o pedal de sustain.',steps:10}
 ];
@@ -659,6 +665,340 @@ const EXTRAS=[
   {name:'Juntas',text:'As duas mãos na valsa.',r:WOOD_R,l:WOOD_L}]}
 ].map(x=>({id:'x-'+x.id,kind:'musica',title:x.title,desc:x.desc,steps:x.parts.map(p=>({type:'fall',bpm:x.bpm,...p}))}));
 
+/* ================= Fases 1, 2 e 3 ================= */
+// posições de mão usadas nas ilustrações
+const PR={60:1,62:2,64:3,65:4,67:5},PL={48:5,50:4,52:3,53:2,55:1};
+// melodias originais deste app (cada uma treina a habilidade pedida pelo plano)
+const ACALANTO_A='G4.5:2 E4.3 F4.4:3 F4.4:2 D4.2 E4.3:3';                       // 3/4, 4 compassos
+const ACALANTO_A2='G4.5:2 E4.3 F4.4:2 E4.3 D4.2:2 E4.3 C4.1:3';                   // 3/4, 4 compassos
+const ACALANTO_B='E4.3 F4.4 G4.5 G4.5:2 F4.4 E4.3 F4.4 G4.5 D4.2:3 E4.3 F4.4 G4.5 F4.4:2 E4.3 D4.2:2 E4.3 C4.1:3'; // 8 compassos
+const ACALANTO=[ACALANTO_A,ACALANTO_A2,ACALANTO_B,ACALANTO_A2].join(' ');
+const ACALANTO_BG='C3.5:3 G3.1:3 G3.1:3 C3.5:3 C3.5:3 G3.1:3 G3.1:3 C3.5:3 C3.5:3 C3.5:3 G3.1:3 G3.1:3 C3.5:3 F3.2:3 G3.1:3 C3.5:3 C3.5:3 G3.1:3 G3.1:3 C3.5:3';
+const TORRE='G4.5:2 E4.3:2 C4.1:3 -:1 G4.5:2 F4.4:2 D4.2:3 -:1 E4.3 F4.4 G4.5:2 F4.4 E4.3 D4.2:2 E4.3:2 D4.2:2 C4.1:4';   // 8 compassos
+const TORRE_L='C3.5:4 C3.5:4 G3.1:4 G3.1:4 C3.5:4 G3.1:4 G3.1:4 C3.5:4';
+const GALOPE='G4.5 E4.3 G4.5:2 F4.4 D4.2 F4.4:2 E4.3 C4.1 E4.3 G4.5 F4.4 D4.2 C4.1:2';
+const TRILHA1='E4.3:.5 F4.4:.5 G4.5 E4.3:.5 F4.4:.5 G4.5 G4.5:.5 F4.4:.5 E4.3:.5 D4.2:.5 E4.3:2';
+const TRILHA2='D4.2:.5 E4.3:.5 F4.4 D4.2:.5 E4.3:.5 F4.4 F4.4:.5 E4.3:.5 D4.2:.5 C4.1:.5 D4.2:2';
+const TRILHA3='E4.3:.5 F4.4:.5 G4.5 G4.5:.5 F4.4:.5 E4.3 D4.2:.5 E4.3:.5 D4.2 C4.1:2';
+const TRILHA_L1='C3.5:2 G3.1:2 C3.5:2 G3.1:2',TRILHA_L2='G3.1:2 D3.4:2 G3.1:2 D3.4:2',TRILHA_L3='C3.5:2 G3.1:2 G3.1:2 C3.5:2';
+const MOINHO='C4.1 E4.3 G4.5 F4.4:2 E4.3 D4.2 F4.4 G4.5 E4.3:3 C4.1 E4.3 G4.5 F4.4:2 D4.2 E4.3 D4.2 C4.1 C4.1:3';   // 3/4, 8 compassos
+const MOINHO_L='C3.5:3 F3.2:3 G3.1:3 C3.5:3 C3.5:3 F3.2:3 G3.1:3 C3.5:3';
+const RANCHO='C4.1 E4.3 G4.5:2 F4.4 E4.3 D4.2:2 E4.3 D4.2 C4.1 D4.2 E4.3:4 G4.5 F4.4 E4.3:2 F4.4 E4.3 D4.2:2 E4.3 F4.4 E4.3 D4.2 C4.1:4';
+const RANCHO_L='C3.5:2 E3.3:2 F3.2:2 G3.1:2 C3.5:2 G3.1:2 C3.5:2 E3.3:2 E3.3:2 C3.5:2 F3.2:2 G3.1:2 C3.5:2 G3.1:2 C3.5:2 C3.5:2';
+const LANTERNAS1='E4.3 G4.5 A4.5:2 G4.5 E4.3 D4.2:2 C4.1 D4.2 E4.3 G4.5 E4.3:4';
+const LANTERNAS2='E4.3 G4.5 A4.5:2 G4.5 E4.3 D4.2:2 C4.1 B3.1 D4.2 D4.2 C4.1:4';
+const SEGREDO='C4.1:.5 E4.3:.5 D#4.2:.5 G4.5:.5 F#4.1:.5 A#4.3:.5 A4.2:.5 C#5.4:.5 D5.5:2';
+const FANFARRA='F4.1 F4.1:.5 F4.1:.5 C5.5:2 A#4.4 A4.3:.5 G4.2:.5 A4.3:2 F4.1 A4.3 C5.5 A#4.4:.5 A4.3:.5 G4.2:2 F4.1:4';
+const PLANICIE_R='G4.5:2 E4.3 C4.1:3 -:2 C5.1:2 D5.2 E5.3:3 -:2 G4.5:2 F4.4 D4.2:3 -:2 C4.1:4';
+const PLANICIE_L='-:4 C3.5:4 -:4 G3.1:4 -:4 G3.1:4 -:2 C3.5:4';
+const ESCALA_UP='C4.1 D4.2 E4.3 F4.1 G4.2 A4.3 B4.4 C5.5:2',ESCALA_DOWN='B4.4 A4.3 G4.2 F4.1 E4.3 D4.2 C4.1:2';
+const MINUETO='D5.5 B4.3 C5.4 D5.5:2 G4.1 C5.4 A4.2 B4.3 C5.4:2 F#4.1 G4.1 A4.2 B4.3 A4.2 G4.1 F#4.1 G4.1:3';
+const MINUETO_L='G2.5:3 G2.5:3 D3.1:3 D3.1:3 G2.5:3 D3.1:3 G2.5:3';
+const LENDA_P1='C4.1:2 G4.5:2 E4.3 F4.4 G4.5:2 E4.3 D4.2 C4.1 D4.2 E4.3:3 -:1',LENDA_P1L='C3.5:4 C3.5:4 G3.1:4 C3.5:4';
+const LENDA_P2='F4.1:2 C5.5:2 A4.3 A#4.4 C5.5:2 A#4.4 A4.3 G4.2 A4.3 F4.1:3 -:1',LENDA_P2L='F3.2:4 F3.2:4 C3.5:4 F3.2:4';
+const LENDA_P3='C4.1 E4.3 G4.5:2 G4.5 F4.4 D#4.2:2 D4.2 E4.3 F4.4 D4.2 C4.1:4',LENDA_P3L='C3.5:4 G3.1:4 G3.1:4 C3.5:4';
+const pos=(title,lead,p,extra={})=>({type:'info',title,ill:'pos',pos:p,lead,...extra});
+
+MAIN.push(
+ /* ---------------- Fase 1 ---------------- */
+ {id:'a4',num:'4',phase:1,kind:'aula',title:'Só 3 dedos: Dó, Ré, Mi',short:'Só 3 dedos',
+  desc:'Polegar no Dó central, indicador no Ré, médio no Mi. Exercícios simples subindo e descendo.',
+  steps:[
+   pos('Três dedos, três teclas','Polegar (1) no Dó central, indicador (2) no Ré, médio (3) no Mi. Os outros dedos descansam de leve, sem apertar.',{r:{60:1,62:2,64:3}},{check:['Polegar no Dó central.','Um dedo apoiado em cada tecla.','Mão de bolinha de tênis.']}),
+   {type:'fall',name:'Subindo e descendo',bpm:70,text:'Dó, Ré, Mi e de volta.',r:'C4.1 D4.2 E4.3:2 E4.3 D4.2 C4.1:2 C4.1 D4.2 E4.3 D4.2 C4.1:4'},
+   {type:'fall',name:'Vizinhos',bpm:70,text:'Vai e volta entre teclas vizinhas.',r:'C4.1 D4.2 C4.1 D4.2 E4.3 D4.2 E4.3 D4.2 C4.1:2 E4.3:2 C4.1:4'},
+   {type:'fall',name:'Melodia de três notas',bpm:72,text:'Uma melodia curta só com Dó, Ré e Mi.',r:'C4.1 C4.1 D4.2 E4.3:2 D4.2 C4.1:2 E4.3 E4.3 D4.2 D4.2 C4.1:4'}
+  ]},
+ {id:'a4p',num:'4.1',phase:1,kind:'pratica',title:'Olhos na tela',short:'Olhos na tela',
+  desc:'Um minuto de barras caindo só no Dó, Ré e Mi, a 70%. Os olhos ficam na tela o tempo todo.',meta:'Não olhar para a mão nenhuma vez.',
+  steps:[
+   {type:'info',title:'O combinado',ill:'pos',pos:{r:{60:1,62:2,64:3}},lead:'Durante 1 minuto vão cair barras aleatórias só nessas três teclas. A regra é uma só: não olhar para a mão. Os dedos já sabem onde estão.',check:['Mão na posição: 1 no Dó, 2 no Ré, 3 no Mi.','Combinado: os olhos ficam na tela até o fim.']},
+   {type:'fall',name:'Um minuto sem olhar',bpm:70,speed:.7,meta:true,text:'Barras aleatórias no Dó, Ré e Mi. Confie no tato.',time:60,minAcc:.85,gen:{pool:[[60,1,'r'],[62,2,'r'],[64,3,'r']],durs:[1,1,1,2],rests:[0,0,1]}}
+  ]},
+ {id:'a5',num:'5',phase:1,kind:'aula',title:'Os 5 dedos + o motivo do acalanto',short:'Os 5 dedos',
+  desc:'O anelar (4) vai no Fá e o mindinho (5) no Sol: é a posição de Dó. Depois, o motivo de uma canção de ninar em 3 tempos.',
+  steps:[
+   pos('A posição de Dó','Cinco dedos, cinco teclas: 1 no Dó, 2 no Ré, 3 no Mi, 4 no Fá, 5 no Sol. O mindinho fica em pé, curvado, sem deitar de lado.',{r:PR}),
+   {type:'fall',name:'Escada de cinco',bpm:72,text:'Do Dó ao Sol e de volta.',r:'C4.1 D4.2 E4.3 F4.4 G4.5:2 F4.4 E4.3 D4.2 C4.1:2'},
+   {type:'fall',name:'O 4 e o 5 acordam',bpm:68,text:'Os dedos mais fracos trabalham. Mindinho em pé!',r:'E4.3 F4.4 G4.5 F4.4 E4.3:2 -:1 G4.5 F4.4 G4.5 F4.4 E4.3:2 -:1'},
+   {type:'fall',name:'O motivo do acalanto',bpm:84,meter:3,text:'Uma canção de ninar original em 3 tempos. Primeiro o motivo: Sol, Mi, Fá. Depois a resposta.',r:ACALANTO_A}
+  ]},
+ {id:'a5p',num:'5.1',phase:1,kind:'pratica',title:'Loop do acalanto',short:'Loop do acalanto',
+  desc:'O motivo do acalanto em modo espera e depois a 80%, sem deixar o mindinho cair de lado.',meta:'10 repetições seguidas limpas.',
+  steps:[
+   {type:'fall',name:'No modo espera',bpm:84,meter:3,reps:3,text:'Devagar e sem pressa. Olhe o mindinho: ele fica em pé.',r:ACALANTO_A},
+   {type:'fall',name:'Loop a 80%',bpm:84,speed:.8,meter:3,meta:true,noListen:true,text:'Agora sem parar. Cada volta sem erro soma.',r:ACALANTO_A,loop:{goal:10}}
+  ]},
+ {id:'a6',num:'6',phase:1,kind:'aula',title:'Barras curtas, médias e longas',short:'Curtas e longas',
+  desc:'Durações de 1, 2 e 4 tempos com uma melodia lenta de torre de relógio, cheia de notas longas e pausas.',
+  steps:[
+   {type:'info',title:'O tamanho da barra é o tempo',ill:'durs',lead:'Barra curta é 1 tempo, média é 2, longa é 4. Quanto maior a barra, mais tempo você segura a tecla. As linhas horizontais na tela marcam cada compasso de 4 tempos.'},
+   {type:'fall',name:'Uma, duas, quatro',bpm:76,rel:true,coach:true,text:'Segure cada barra até o fim e solte no espaço vazio.',r:'C4.1 -:1 C4.1:2 -:1 E4.3:4 -:1 G4.5 G4.5 G4.5:2 E4.3:4'},
+   {type:'fall',name:'Relógio da torre',bpm:72,rel:true,text:'Uma melodia lenta original, com notas longas e pausas claras.',r:TORRE}
+  ]},
+ {id:'a6p',num:'6.1',phase:1,kind:'pratica',title:'Segurando o tempo',short:'Segurando o tempo',
+  desc:'O Relógio da torre a 70%, segurando cada barra longa exatamente até o final.',meta:'4 repetições perfeitas no corte das notas.',
+  steps:[
+   {type:'fall',name:'Aquecimento',bpm:72,speed:.7,rel:true,coach:true,text:'Uma vez no modo espera, prestando atenção na soltura.',r:TORRE},
+   {type:'fall',name:'4 voltas perfeitas',bpm:72,speed:.7,rel:true,meta:true,noListen:true,text:'Agora sem parar. Uma volta só conta se todas as solturas estiverem no ponto.',r:TORRE,loop:{goal:4}}
+  ]},
+ {id:'a7',num:'7',phase:1,kind:'aula',title:'Pulando uma tecla',short:'Pulando uma tecla',
+  desc:'Saltos de uma tecla com dedos alternados (1-3, 2-4, 3-5) e uma melodia de galope com saltos descendentes.',
+  steps:[
+   pos('Saltos de uma tecla','Pular uma tecla é usar dedos alternados: 1 e 3, 2 e 4, 3 e 5. A mão não se mexe, só os dedos.',{r:PR}),
+   {type:'fall',name:'Subindo em saltos',bpm:76,text:'1-3, 2-4, 3-5 e de volta.',r:'C4.1 E4.3 D4.2 F4.4 E4.3 G4.5:2 G4.5 E4.3 F4.4 D4.2 E4.3 C4.1:2'},
+   {type:'fall',name:'Descendo em saltos',bpm:76,text:'Agora os saltos vão para baixo.',r:'G4.5 E4.3 F4.4 D4.2 E4.3 C4.1:2 -:1 G4.5 E4.3:2 F4.4 D4.2:2 E4.3 C4.1:3'},
+   {type:'fall',name:'Galope na campina',bpm:84,text:'Uma melodia original de galope, com saltos descendentes.',r:GALOPE}
+  ]},
+ {id:'a7p',num:'7.1',phase:1,kind:'pratica',title:'Galope limpo',short:'Galope limpo',
+  desc:'O Galope na campina em loop, subindo de 60% para 100%.',meta:'6 voltas seguidas a 100% sem esbarrar nas teclas do meio.',
+  steps:[
+   {type:'fall',name:'A 60%',bpm:84,speed:.6,noListen:true,text:'Três voltas tranquilas.',r:GALOPE,loop:{goal:3}},
+   {type:'fall',name:'A 80%',bpm:84,speed:.8,noListen:true,text:'Três voltas um pouco mais rápidas.',r:GALOPE,loop:{goal:3}},
+   {type:'fall',name:'A 100%',bpm:84,speed:1,noListen:true,meta:true,text:'Velocidade cheia. Esbarrar em tecla errada zera a sequência.',r:GALOPE,loop:{goal:6}}
+  ]},
+ {id:'a8',num:'8',phase:1,kind:'aula',title:'Barras rápidas (colcheias)',short:'Colcheias',
+  desc:'Duas barras curtinhas dentro do mesmo tempo, com uma melodia saltitante de trilha na floresta.',
+  steps:[
+   {type:'info',title:'Duas no mesmo tempo',ill:'durs',lead:'Barras bem curtinhas são colcheias: cabem duas no espaço de um tempo. Pense "ta-ca": dois toques rápidos e iguais.'},
+   {type:'fall',name:'Ta-ca, ta',bpm:80,text:'Duas rápidas e uma normal.',r:'C4.1:.5 D4.2:.5 E4.3 C4.1:.5 D4.2:.5 E4.3 E4.3:.5 F4.4:.5 G4.5 E4.3:.5 F4.4:.5 G4.5 G4.5:.5 F4.4:.5 E4.3:.5 D4.2:.5 C4.1:2'},
+   {type:'fall',name:'Trilha da floresta',bpm:90,text:'Uma melodia original e saltitante. Dedos sempre colados nas teclas.',r:[TRILHA1,TRILHA2,TRILHA1,TRILHA3].join(' ')}
+  ]},
+ {id:'a8p',num:'8.1',phase:1,kind:'pratica',title:'Sprints na floresta',short:'Sprints',
+  desc:'Os primeiros 4 compassos da Trilha da floresta: 3 vezes a 60%, 3 a 80% e 3 a 100%.',meta:'100% mantendo os dedos colados nas teclas.',
+  steps:[
+   {type:'fall',name:'3 vezes a 60%',bpm:90,speed:.6,noListen:true,text:'Sem parar entre as voltas.',r:TRILHA1+' '+TRILHA2,loop:{goal:3,tol:1}},
+   {type:'fall',name:'3 vezes a 80%',bpm:90,speed:.8,noListen:true,text:'Mais rápido, dedos colados.',r:TRILHA1+' '+TRILHA2,loop:{goal:3,tol:1}},
+   {type:'fall',name:'3 vezes a 100%',bpm:90,speed:1,noListen:true,meta:true,text:'Velocidade cheia, sem erro.',r:TRILHA1+' '+TRILHA2,loop:{goal:3}}
+  ]},
+ {id:'a9',num:'9',phase:1,kind:'aula',title:'Ritmo de valsa (3 tempos)',short:'Valsa em 3',
+  desc:'Sentir o compasso em 3 (1-2-3, 1-2-3) com a melodia hipnótica de um moinho de vento.',
+  steps:[
+   {type:'fall',name:'Ouça o 1-2-3',bpm:96,meter:3,count:true,click:true,listenOnly:true,text:'Na valsa, cada compasso tem 3 tempos e o 1 é o mais forte. O metrônomo marca o 1 com um som mais agudo.',after:'Um forte, dois fracos: 1-2-3. Agora conte junto em voz alta.',r:'C4.1:3 E4.3:3 G4.5:3 C4.1:3'},
+   {type:'fall',name:'Contando 1-2-3',bpm:96,meter:3,count:true,click:true,text:'Conte em voz alta enquanto toca.',r:'C4.1:3 E4.3:3 G4.5:3 E4.3:3 C4.1 D4.2 E4.3 F4.4 E4.3 D4.2 C4.1:3'},
+   {type:'fall',name:'Moinho de vento',bpm:96,meter:3,count:true,text:'Uma valsa original e hipnótica, só com a direita.',r:MOINHO}
+  ]},
+ {id:'a9p',num:'9.1',phase:1,kind:'pratica',title:'Loop do moinho',short:'Loop do moinho',
+  desc:'O Moinho de vento em loop, contando 1-2-3 em voz alta.',meta:'5 voltas seguidas sem acelerar o ritmo.',
+  steps:[
+   {type:'fall',name:'5 voltas no ritmo',bpm:96,meter:3,count:true,click:true,meta:true,noListen:true,text:'O metrônomo segura o tempo. Conte em voz alta e não corra.',r:MOINHO,loop:{goal:5,tol:1}}
+  ]},
+ {id:'a10',num:'10',phase:1,kind:'aula',title:'Chefão da Fase 1: o Acalanto completo',short:'Chefão: Acalanto',
+  desc:'A canção de ninar inteira, só com a direita: notas longas, curtas e pausas juntas.',
+  steps:[
+   {type:'fall',name:'Parte A',bpm:84,meter:3,text:'O motivo e a resposta.',r:ACALANTO_A},
+   {type:'fall',name:'Parte A, final',bpm:84,meter:3,text:'O motivo volta e termina descendo até o Dó.',r:ACALANTO_A2},
+   {type:'fall',name:'Parte B',bpm:84,meter:3,text:'O trecho do meio, que sobe e desce.',r:ACALANTO_B},
+   {type:'fall',name:'A música inteira',bpm:84,meter:3,text:'Tudo junto, no modo espera.',r:ACALANTO},
+   {type:'fall',name:'Sem parar',bpm:84,meter:3,cont:true,noListen:true,text:'A música inteira, sem esperar por você.',r:ACALANTO}
+  ]},
+ {id:'a10p',num:'10.1',phase:1,kind:'pratica',title:'Consistência',short:'Consistência',
+  desc:'O Acalanto inteiro a 100% com acompanhamento de fundo.',meta:'3 execuções seguidas com no máximo 2 erros.',
+  steps:[
+   {type:'fall',name:'Com acompanhamento',bpm:84,speed:1,meter:3,noListen:true,meta:true,text:'O app toca um acompanhamento grave enquanto você faz a melodia. (Com o microfone, o acompanhamento fica desligado.)',r:ACALANTO,bg:ACALANTO_BG,loop:{goal:3,tol:2,gap:3}}
+  ]},
+
+ /* ---------------- Fase 2 ---------------- */
+ {id:'a11',num:'11',phase:2,kind:'aula',title:'Mão esquerda sozinha: o efeito espelho',short:'Esquerda sozinha',
+  desc:'A esquerda no Dó de baixo: mindinho (5) no Dó, polegar (1) no Sol. Sequências só com as barras azuis.',
+  steps:[
+   pos('O efeito espelho','As duas mãos são espelhadas: na direita o 1 fica à esquerda; na esquerda o 1 fica à direita. Mindinho esquerdo no Dó abaixo do central, polegar no Sol.',{l:PL,r:PR}),
+   {type:'fall',name:'Escada da esquerda',bpm:70,text:'Do Dó ao Sol com a esquerda.',l:'C3.5 D3.4 E3.3 F3.2 G3.1:2 F3.2 E3.3 D3.4 C3.5:2'},
+   {type:'fall',name:'Saltos na esquerda',bpm:70,text:'Dedos 5, 3 e 1.',l:'C3.5 E3.3 G3.1:2 G3.1 E3.3 C3.5:2 D3.4 F3.2 E3.3 D3.4 C3.5:4'},
+   {type:'fall',name:'Melodia azul',bpm:72,text:'Uma pequena melodia só para a esquerda.',l:'G3.1 F3.2 E3.3 F3.2 G3.1:2 G3.1:2 F3.2 F3.2 G3.1 F3.2 E3.3:2 -:2 E3.3 D3.4 C3.5 D3.4 E3.3:2 C3.5:2'}
+  ]},
+ {id:'a11p',num:'11.1',phase:2,kind:'pratica',title:'Acordando os dedos fracos',short:'Dedos fracos',
+  desc:'Loop nos dedos 5 e 4 da esquerda (Dó-Ré-Dó-Ré-Mi-Ré-Dó) a 70% e 100%.',meta:'1 minuto seguido com volume igual em todos os dedos.',
+  steps:[
+   {type:'fall',name:'A 70%',bpm:80,speed:.7,noListen:false,text:'Mindinho firme, sem desabar.',l:'C3.5 D3.4 C3.5 D3.4 E3.3 D3.4 C3.5:2',loop:{goal:4}},
+   {type:'fall',name:'1 minuto a 100%',bpm:80,speed:1,meta:true,text:'Toque com o mesmo peso em todos os dedos. Com o cabo, o app mede se o volume ficou igual.',time:60,minAcc:.85,l:'C3.5 D3.4 C3.5 D3.4 E3.3 D3.4 C3.5:2',loop:{goal:999}}
+  ]},
+ {id:'a12',num:'12',phase:2,kind:'aula',title:'Ping-pong: uma mão de cada vez',short:'Ping-pong',
+  desc:'As duas mãos no teclado, mas nunca juntas: cai a barra azul, depois cai a verde.',
+  steps:[
+   pos('As duas na posição de Dó','Esquerda com o 5 no Dó de baixo, direita com o 1 no Dó central. Uma mão toca enquanto a outra espera, apoiada.',{l:PL,r:PR}),
+   {type:'fall',name:'Pergunta e resposta',bpm:72,text:'A esquerda pergunta, a direita responde.',l:'C3.5 D3.4 E3.3:2 -:4 G3.1 F3.2 E3.3:2 -:4',r:'-:4 E4.3 D4.2 C4.1:2 -:4 C4.1 D4.2 E4.3:2'},
+   {type:'fall',name:'Escada dividida',bpm:72,text:'A esquerda sobe, a direita continua e desce, a esquerda fecha.',l:'C3.5 D3.4 E3.3 F3.2 G3.1:2 -:12 G3.1 F3.2 E3.3 D3.4 C3.5:2',r:'-:6 C4.1 D4.2 E4.3 F4.4 G4.5:2 G4.5 F4.4 E4.3 D4.2 C4.1:2'},
+   {type:'fall',name:'Eco rápido',bpm:76,text:'Cada mão toca dois tempos.',l:'C3.5 E3.3 -:2 G3.1 E3.3 -:2 C3.5:2 -:2',r:'-:2 C4.1 E4.3 -:2 G4.5 E4.3 -:2 C4.1:2'}
+  ]},
+ {id:'a12p',num:'12.1',phase:2,kind:'pratica',title:'Troca de cor',short:'Troca de cor',
+  desc:'8 compassos alternando 2 tempos na esquerda e 2 na direita.',meta:'100% sem atrasar a entrada na mudança de cor.',
+  steps:[
+   {type:'fall',name:'No modo espera',bpm:80,text:'Aprenda o caminho.',l:'C3.5 E3.3 -:2 D3.4 F3.2 -:2 E3.3 G3.1 -:2 C3.5:2 -:2 G3.1 E3.3 -:2 F3.2 D3.4 -:2 E3.3 C3.5 -:2 C3.5:2 -:2',r:'-:2 E4.3 G4.5 -:2 F4.4 D4.2 -:2 G4.5 E4.3 -:2 C4.1:2 -:2 E4.3 C4.1 -:2 D4.2 F4.4 -:2 E4.3 D4.2 -:2 C4.1:2',reps:1},
+   {type:'fall',name:'A 100%',bpm:80,speed:1,meta:true,noListen:true,text:'Sem esperar. Atenção à entrada de cada mão.',l:'C3.5 E3.3 -:2 D3.4 F3.2 -:2 E3.3 G3.1 -:2 C3.5:2 -:2 G3.1 E3.3 -:2 F3.2 D3.4 -:2 E3.3 C3.5 -:2 C3.5:2 -:2',r:'-:2 E4.3 G4.5 -:2 F4.4 D4.2 -:2 G4.5 E4.3 -:2 C4.1:2 -:2 E4.3 C4.1 -:2 D4.2 F4.4 -:2 E4.3 D4.2 -:2 C4.1:2',loop:{goal:2}}
+  ]},
+ {id:'a13',num:'13',phase:2,kind:'aula',title:'Sincronia 1 para 4',short:'Sincronia 1 para 4',
+  desc:'A esquerda aperta e segura uma nota grave por 4 tempos enquanto a direita toca o Relógio da torre.',
+  steps:[
+   {type:'info',title:'Uma longa embaixo, várias em cima',ill:'pos',pos:{l:{48:5,55:1},r:PR},lead:'A esquerda toca junto com a primeira nota de cada compasso e segura por 4 tempos. A direita continua andando. O app avisa se a esquerda soltar antes da hora.'},
+   {type:'fall',name:'Nota longa embaixo',bpm:72,rel:'l',text:'Esquerda segura, direita anda.',l:'C3.5:4 C3.5:4 G3.1:4 C3.5:4',r:'C4.1 D4.2 E4.3 F4.4 G4.5:2 E4.3:2 D4.2 F4.4 E4.3 D4.2 C4.1:4'},
+   {type:'fall',name:'Relógio da torre, duas mãos',bpm:72,rel:'l',text:'A melodia da Aula 6 ganha uma base grave.',r:TORRE,l:TORRE_L}
+  ]},
+ {id:'a13p',num:'13.1',phase:2,kind:'pratica',title:'Na torre do relógio',short:'Na torre',
+  desc:'Loop de 4 compassos do Relógio da torre a 70% e depois a 100%.',meta:'A esquerda não pode soltar a tecla antes do tempo 4 acabar.',
+  steps:[
+   {type:'fall',name:'A 70%',bpm:72,speed:.7,rel:'l',noListen:true,text:'Segure a esquerda até a barra azul acabar.',r:'G4.5:2 E4.3:2 C4.1:3 -:1 G4.5:2 F4.4:2 D4.2:3 -:1',l:'C3.5:4 C3.5:4 G3.1:4 G3.1:4',loop:{goal:2}},
+   {type:'fall',name:'A 100%',bpm:72,speed:1,rel:'l',meta:true,noListen:true,text:'Velocidade cheia. Uma soltura antes da hora zera a sequência.',r:'G4.5:2 E4.3:2 C4.1:3 -:1 G4.5:2 F4.4:2 D4.2:3 -:1',l:'C3.5:4 C3.5:4 G3.1:4 G3.1:4',loop:{goal:4}}
+  ]},
+ {id:'a14',num:'14',phase:2,kind:'aula',title:'Sincronia 1 para 2',short:'Sincronia 1 para 2',
+  desc:'A esquerda troca de nota a cada 2 tempos enquanto a direita leva uma melodia calma de rancho ao entardecer.',
+  steps:[
+   {type:'fall',name:'Troca a cada 2 tempos',bpm:76,text:'As duas mãos começam juntas nos tempos 1 e 3.',l:'C3.5:2 G3.1:2 C3.5:2 G3.1:2 F3.2:2 C3.5:2 G3.1:2 C3.5:2',r:'E4.3 F4.4 G4.5:2 E4.3 D4.2 C4.1:2 F4.4 E4.3 D4.2:2 D4.2 E4.3 C4.1:2'},
+   {type:'fall',name:'Rancho ao entardecer',bpm:76,text:'Uma melodia calma original, com a esquerda a cada 2 tempos.',r:RANCHO,l:RANCHO_L}
+  ]},
+ {id:'a14p',num:'14.1',phase:2,kind:'pratica',title:'Ataque simultâneo',short:'Ataque simultâneo',
+  desc:'Loop do Rancho a 60%, fazendo as duas mãos soarem no mesmo instante nos tempos 1 e 3.',meta:'4 loops limpos a 90%.',
+  steps:[
+   {type:'fall',name:'A 60%',bpm:76,speed:.6,sync:true,noListen:true,text:'O app mede a diferença entre as mãos. Abaixo de 80 milissegundos conta como juntas.',r:RANCHO,l:RANCHO_L,loop:{goal:2,tol:2}},
+   {type:'fall',name:'A 90%',bpm:76,speed:.9,sync:true,meta:true,noListen:true,text:'Juntas e sem erro.',r:RANCHO,l:RANCHO_L,loop:{goal:4}}
+  ]},
+ {id:'a15',num:'15',phase:2,kind:'aula',title:'Movimento espelho vs. mesmo lado',short:'Espelho e paralelo',
+  desc:'Notas simultâneas abrindo as mãos para fora (1+1, 2+2, 3+3) e depois subindo juntas para a direita (5+1, 4+2, 3+3).',
+  steps:[
+   pos('Dois jeitos de andar juntas','Espelho: os dois polegares começam no meio e as mãos abrem para fora, dedo igual com dedo igual. Mesmo lado: as duas sobem para a direita, a esquerda começando pelo 5 e a direita pelo 1.',{l:PL,r:PR}),
+   {type:'fall',name:'Espelho',bpm:66,text:'Mesmo número nas duas mãos, abrindo e fechando.',r:'C4.1:2 D4.2:2 E4.3:2 F4.4:2 G4.5:4 F4.4:2 E4.3:2 D4.2:2 C4.1:4',l:'G3.1:2 F3.2:2 E3.3:2 D3.4:2 C3.5:4 D3.4:2 E3.3:2 F3.2:2 G3.1:4'},
+   {type:'fall',name:'Mesmo lado',bpm:66,text:'As duas sobem e descem juntas, uma oitava de distância.',r:'C4.1:2 D4.2:2 E4.3:2 F4.4:2 G4.5:4 F4.4:2 E4.3:2 D4.2:2 C4.1:4',l:'C3.5:2 D3.4:2 E3.3:2 F3.2:2 G3.1:4 F3.2:2 E3.3:2 D3.4:2 C3.5:4'},
+   {type:'fall',name:'Um e outro',bpm:72,text:'Espelho e depois mesmo lado, em semínimas.',r:'C4.1 D4.2 E4.3 F4.4 G4.5:2 -:2 C4.1 D4.2 E4.3 F4.4 G4.5:2 -:2',l:'G3.1 F3.2 E3.3 D3.4 C3.5:2 -:2 C3.5 D3.4 E3.3 F3.2 G3.1:2 -:2'}
+  ]},
+ {id:'a15p',num:'15.1',phase:2,kind:'pratica',title:'Espelho infinito',short:'Espelho infinito',
+  desc:'Subir e descer as 5 notas em espelho e depois em paralelo, sem parar.',meta:'5 repetições seguidas a 100% sem embolar os dedos.',
+  steps:[
+   {type:'fall',name:'A 70%',bpm:84,speed:.7,noListen:true,text:'Espelho, depois mesmo lado.',r:'C4.1 D4.2 E4.3 F4.4 G4.5 F4.4 E4.3 D4.2 C4.1 D4.2 E4.3 F4.4 G4.5 F4.4 E4.3 D4.2',l:'G3.1 F3.2 E3.3 D3.4 C3.5 D3.4 E3.3 F3.2 C3.5 D3.4 E3.3 F3.2 G3.1 F3.2 E3.3 D3.4',loop:{goal:2}},
+   {type:'fall',name:'A 100%',bpm:84,speed:1,meta:true,noListen:true,text:'Velocidade cheia, 5 voltas seguidas.',r:'C4.1 D4.2 E4.3 F4.4 G4.5 F4.4 E4.3 D4.2 C4.1 D4.2 E4.3 F4.4 G4.5 F4.4 E4.3 D4.2',l:'G3.1 F3.2 E3.3 D3.4 C3.5 D3.4 E3.3 F3.2 C3.5 D3.4 E3.3 F3.2 G3.1 F3.2 E3.3 D3.4',loop:{goal:5}}
+  ]},
+ {id:'a16',num:'16',phase:2,kind:'aula',title:'Valsa com duas mãos',short:'Valsa a duas mãos',
+  desc:'O Moinho de vento da Aula 9 com a esquerda marcando o tempo 1 grave de cada compasso.',
+  steps:[
+   {type:'fall',name:'Só a esquerda',bpm:96,meter:3,count:true,text:'Uma nota grave no 1 de cada compasso, segurando os 3 tempos.',l:MOINHO_L},
+   {type:'fall',name:'Juntas, no modo espera',bpm:96,meter:3,count:true,text:'A esquerda entra junto com a primeira nota de cada compasso.',r:MOINHO,l:MOINHO_L},
+   {type:'fall',name:'Juntas, sem parar',bpm:96,meter:3,count:true,cont:true,noListen:true,text:'A valsa inteira, no tempo.',r:MOINHO,l:MOINHO_L}
+  ]},
+ {id:'a16p',num:'16.1',phase:2,kind:'pratica',title:'Blocos do moinho',short:'Blocos do moinho',
+  desc:'A valsa em blocos de 4 compassos: 3 vezes a 70% e 3 a 100%, depois tudo em loop a 90%.',meta:'A música rodando em loop contínuo a 90%.',
+  steps:[
+   {type:'fall',name:'Bloco 1 a 70%',bpm:96,speed:.7,meter:3,noListen:true,text:'Os 4 primeiros compassos, 3 vezes.',r:'C4.1 E4.3 G4.5 F4.4:2 E4.3 D4.2 F4.4 G4.5 E4.3:3',l:'C3.5:3 F3.2:3 G3.1:3 C3.5:3',loop:{goal:3,tol:1}},
+   {type:'fall',name:'Bloco 1 a 100%',bpm:96,speed:1,meter:3,noListen:true,text:'Os mesmos 4 compassos, rápido.',r:'C4.1 E4.3 G4.5 F4.4:2 E4.3 D4.2 F4.4 G4.5 E4.3:3',l:'C3.5:3 F3.2:3 G3.1:3 C3.5:3',loop:{goal:3,tol:1}},
+   {type:'fall',name:'Bloco 2 a 70%',bpm:96,speed:.7,meter:3,noListen:true,text:'Os 4 últimos compassos.',r:'C4.1 E4.3 G4.5 F4.4:2 D4.2 E4.3 D4.2 C4.1 C4.1:3',l:'C3.5:3 F3.2:3 G3.1:3 C3.5:3',loop:{goal:3,tol:1}},
+   {type:'fall',name:'Bloco 2 a 100%',bpm:96,speed:1,meter:3,noListen:true,text:'Rápido.',r:'C4.1 E4.3 G4.5 F4.4:2 D4.2 E4.3 D4.2 C4.1 C4.1:3',l:'C3.5:3 F3.2:3 G3.1:3 C3.5:3',loop:{goal:3,tol:1}},
+   {type:'fall',name:'Tudo em loop a 90%',bpm:96,speed:.9,meter:3,meta:true,noListen:true,text:'A valsa inteira rodando sem parar.',r:MOINHO,l:MOINHO_L,loop:{goal:2,tol:1}}
+  ]},
+ {id:'a17',num:'17',phase:2,kind:'aula',title:'Chefão da Fase 2: Trilha da floresta a duas mãos',short:'Chefão: Trilha',
+  desc:'A Trilha da floresta completa, com a direita saltitante e a esquerda segurando a base.',
+  steps:[
+   {type:'fall',name:'Frase 1',bpm:90,text:'A direita saltita, a esquerda marca a cada 2 tempos.',r:TRILHA1,l:TRILHA_L1},
+   {type:'fall',name:'Frase 2',bpm:90,text:'A esquerda desce para o Ré com o dedo 4.',r:TRILHA2,l:TRILHA_L2},
+   {type:'fall',name:'Frase final',bpm:90,text:'O fim, que volta para o Dó.',r:TRILHA3,l:TRILHA_L3},
+   {type:'fall',name:'A música inteira',bpm:90,text:'Tudo junto, no modo espera.',r:[TRILHA1,TRILHA2,TRILHA1,TRILHA3].join(' '),l:[TRILHA_L1,TRILHA_L2,TRILHA_L1,TRILHA_L3].join(' ')}
+  ]},
+ {id:'a17p',num:'17.1',phase:2,kind:'pratica',title:'Fatiamento',short:'Fatiamento',
+  desc:'4 compassos por vez até dominar a 100%, depois emendar tudo.',meta:'Música inteira a 100% sem parar.',
+  steps:[
+   {type:'fall',name:'Fatia 1 a 100%',bpm:90,speed:1,noListen:true,text:'Os 4 primeiros compassos.',r:TRILHA1+' '+TRILHA2,l:TRILHA_L1+' '+TRILHA_L2,loop:{goal:2}},
+   {type:'fall',name:'Fatia 2 a 100%',bpm:90,speed:1,noListen:true,text:'Os 4 últimos.',r:TRILHA1+' '+TRILHA3,l:TRILHA_L1+' '+TRILHA_L3,loop:{goal:2}},
+   {type:'fall',name:'Inteira a 100%',bpm:90,speed:1,meta:true,noListen:true,text:'Do começo ao fim, sem parar.',r:[TRILHA1,TRILHA2,TRILHA1,TRILHA3].join(' '),l:[TRILHA_L1,TRILHA_L2,TRILHA_L1,TRILHA_L3].join(' '),loop:{goal:1,gap:2}}
+  ]},
+
+ /* ---------------- Fase 3 ---------------- */
+ {id:'a18',num:'18',phase:3,kind:'aula',title:'Esticando 1 tecla',short:'Esticando',
+  desc:'Esticar o dedo 5 ou o 1 uma tecla além da posição e voltar, numa melodia doce de vila com lanternas.',
+  steps:[
+   pos('A mão estica e volta','O mindinho (5) estica do Sol até o Lá. O polegar (1) estica do Dó até o Si de baixo. Depois cada um volta para casa, sem a mão sair do lugar.',{r:{59:'1*',60:1,62:2,64:3,65:4,67:5,69:'5*'}}),
+   {type:'fall',name:'O 5 estica',bpm:76,text:'Sol, Lá, Sol com o mindinho.',r:'E4.3 F4.4 G4.5 A4.5:2 G4.5 F4.4 E4.3:2 G4.5 A4.5 G4.5 E4.3:3'},
+   {type:'fall',name:'O 1 estica',bpm:76,text:'O polegar desce até o Si e volta.',r:'D4.2 C4.1 B3.1:2 C4.1 D4.2 E4.3:2 D4.2 B3.1 C4.1:4'},
+   {type:'fall',name:'Vila das lanternas',bpm:80,text:'Uma melodia doce original, com os dois esticões.',r:LANTERNAS1+' '+LANTERNAS2}
+  ]},
+ {id:'a18p',num:'18.1',phase:3,kind:'pratica',title:'Elástico',short:'Elástico',
+  desc:'Loop de 4 compassos da Vila das lanternas, com o dedo 5 esticando e voltando sem perder a base.',meta:'8 ciclos limpos a 90%.',
+  steps:[
+   {type:'fall',name:'8 ciclos a 90%',bpm:80,speed:.9,meta:true,noListen:true,text:'O 5 estica até o Lá e volta para o Sol.',r:LANTERNAS1,loop:{goal:8}}
+  ]},
+ {id:'a19',num:'19',phase:3,kind:'aula',title:'Perdendo o medo das teclas pretas',short:'Teclas pretas',
+  desc:'Barras finas e escuras são teclas pretas. Um jingle curto e rápido de passagem secreta, cheio delas.',
+  steps:[
+   {type:'info',title:'Barras finas = teclas pretas',ill:'pos',pos:{r:{60:1,61:2,62:3,63:4,64:5}},lead:'As barras das teclas pretas são mais finas. Para alcançar uma preta, empurre a mão um pouco para dentro do teclado, sem torcer o pulso.'},
+   {type:'fall',name:'Vizinhas pretas',bpm:72,text:'Brancas e pretas alternadas, devagar.',r:'C4.1 C#4.2 D4.3 D#4.4 E4.5:2 D#4.4 D4.3 C#4.2 C4.1:2'},
+   {type:'fall',name:'Passos na sombra',bpm:76,text:'O Fá# no meio da posição.',r:'E4.2 F#4.3 G4.4 F#4.3 E4.2:2 D#4.1 E4.2 F#4.3 G4.4 A4.5:2'},
+   {type:'fall',name:'Passagem secreta',bpm:100,text:'Um jingle original de descoberta, com a mão mudando de lugar no meio.',r:SEGREDO}
+  ]},
+ {id:'a19p',num:'19.1',phase:3,kind:'pratica',title:'Caça ao segredo',short:'Caça ao segredo',
+  desc:'O jingle no modo espera a 40%, subindo até 100%.',meta:'Acertar o jingle 5 vezes seguidas a 100%.',
+  steps:[
+   {type:'fall',name:'A 40%, modo espera',bpm:100,speed:.4,reps:2,text:'Aprenda o caminho das pretas.',r:SEGREDO},
+   {type:'fall',name:'A 60%',bpm:100,speed:.6,noListen:true,text:'Duas voltas.',r:SEGREDO,loop:{goal:2,gap:2}},
+   {type:'fall',name:'A 80%',bpm:100,speed:.8,noListen:true,text:'Duas voltas.',r:SEGREDO,loop:{goal:2,gap:2}},
+   {type:'fall',name:'A 100%',bpm:100,speed:1,meta:true,noListen:true,text:'Cinco voltas seguidas sem erro.',r:SEGREDO,loop:{goal:5,gap:2}}
+  ]},
+ {id:'a20',num:'20',phase:3,kind:'aula',title:'Posição de Fá (com Si♭)',short:'Posição de Fá',
+  desc:'A mão muda para Fá, Sol, Lá, Si♭ (preta) e Dó, e aprende uma fanfarra heroica.',
+  steps:[
+   pos('A posição de Fá','Polegar no Fá, depois Sol, Lá, Si♭ (uma tecla preta, com o dedo 4) e Dó com o mindinho. O Si♭ é a mesma tecla que o Lá#.',{r:{65:1,67:2,69:3,70:4,72:5}}),
+   {type:'fall',name:'Escada em Fá',bpm:72,flats:true,text:'Do Fá ao Dó, passando pelo Si♭.',r:'F4.1 G4.2 A4.3 A#4.4 C5.5:2 A#4.4 A4.3 G4.2 F4.1:2'},
+   {type:'fall',name:'Mira no Si♭',bpm:72,flats:true,text:'O dedo 4 vai e volta da tecla preta.',r:'A4.3 A#4.4 C5.5 A#4.4 A4.3:2 G4.2 A4.3 A#4.4 A4.3 F4.1:2'},
+   {type:'fall',name:'Fanfarra do herói',bpm:88,flats:true,text:'Uma fanfarra original. As notas rápidas repetidas são do polegar.',r:FANFARRA}
+  ]},
+ {id:'a20p',num:'20.1',phase:3,kind:'pratica',title:'Mira na preta',short:'Mira na preta',
+  desc:'Loop da fanfarra, com a mão um pouco para dentro do teclado para alcançar o Si♭ sem torcer o pulso.',meta:'6 repetições limpas a 100%.',
+  steps:[
+   {type:'fall',name:'6 voltas a 100%',bpm:88,speed:1,flats:true,meta:true,noListen:true,text:'Mão um pouco para dentro do teclado.',r:FANFARRA,loop:{goal:6,gap:2}}
+  ]},
+ {id:'a21',num:'21',phase:3,kind:'aula',title:'Mudando a mão de lugar nas pausas',short:'Mudar de lugar',
+  desc:'Uma melodia de planície ao amanhecer, com notas espaçadas e vazios perfeitos para mover a mão inteira.',
+  steps:[
+   {type:'info',title:'O vazio é a hora de mudar',ill:'pos',pos:{r:{60:1,64:3,67:5,72:'1*',76:'3*',79:'5*'}},lead:'Quando aparecer um espaço vazio, a mão inteira se move em bloco para a nova região, já no formato certo. Não espere a próxima barra encostar para começar a mover.'},
+   {type:'fall',name:'Saltos de região',bpm:70,text:'A mesma forma em dois lugares do teclado.',r:'C4.1 E4.3 G4.5:2 -:4 C5.1 E5.3 G5.5:2 -:4 C4.1 E4.3 G4.5:2'},
+   {type:'fall',name:'Planície ao amanhecer',bpm:70,text:'Uma melodia original espaçada. A esquerda aparece de vez em quando, no grave.',r:PLANICIE_R,l:PLANICIE_L}
+  ]},
+ {id:'a21p',num:'21.1',phase:3,kind:'pratica',title:'Salto no vazio',short:'Salto no vazio',
+  desc:'A 60%, mover a mão em bloco assim que o espaço vazio aparecer.',meta:'4 trocas de posição seguidas sem atrasar a primeira nota.',
+  steps:[
+   {type:'fall',name:'4 trocas seguidas',bpm:80,speed:.6,meta:true,noListen:true,text:'Cada volta tem 2 trocas de posição: subir e voltar. Duas voltas limpas são 4 trocas.',r:'C4.1 E4.3 G4.5:2 -:2 C5.1 E5.3 G5.5:2 -:2',loop:{goal:2}}
+  ]},
+ {id:'a22',num:'22',phase:3,kind:'aula',title:'O truque do polegar (escala de Dó)',short:'Escala de Dó',
+  desc:'O polegar passa por baixo da mão (Dó-Ré-Mi, depois Fá-Sol-Lá-Si-Dó) e o dedo 3 passa por cima na volta.',
+  steps:[
+   pos('A dobra do polegar','Subindo: 1-2-3 no Dó, Ré, Mi; o polegar passa por baixo e toca o Fá; segue 2-3-4-5 até o Dó de cima. Descendo: depois do Fá, o dedo 3 passa por cima e cai no Mi.',{r:{60:1,62:2,64:3,65:1,67:2,69:3,71:4,72:5}}),
+   {type:'fall',name:'Só a dobra',bpm:66,text:'Ré, Mi e o polegar passando para o Fá.',r:'D4.2 E4.3 F4.1 G4.2:2 F4.1 E4.3 D4.2:2'},
+   {type:'fall',name:'Subindo a escala',bpm:66,text:'A escada inteira para cima.',r:ESCALA_UP},
+   {type:'fall',name:'Escala completa',bpm:66,text:'Sobe com o polegar por baixo, desce com o 3 por cima.',r:ESCALA_UP+' '+ESCALA_DOWN}
+  ]},
+ {id:'a22p',num:'22.1',phase:3,kind:'pratica',title:'Treino da dobra',short:'Treino da dobra',
+  desc:'Loop isolado na passagem Ré(2)-Mi(3)-Fá(1)-Sol(2) e volta. Depois, escalas completas.',meta:'20 repetições lisas sem dar tranco no pulso, depois 5 escalas completas.',
+  steps:[
+   {type:'fall',name:'20 dobras',bpm:72,speed:.8,noListen:true,text:'Pulso solto, o polegar desliza por baixo.',r:'D4.2 E4.3 F4.1 G4.2 F4.1 E4.3',loop:{goal:20,tol:0}},
+   {type:'fall',name:'5 escalas completas',bpm:66,speed:.8,meta:true,noListen:true,text:'Sobe e desce, 5 vezes sem erro.',r:ESCALA_UP+' '+ESCALA_DOWN,loop:{goal:5,gap:3}}
+  ]},
+ {id:'a23',num:'23',phase:3,kind:'aula',title:'Posição de Sol (com Fá#)',short:'Posição de Sol',
+  desc:'Mapear a posição de Sol (Sol-Lá-Si-Dó-Ré e o Fá#) com um minueto elegante.',
+  steps:[
+   pos('A posição de Sol','Direita: polegar no Sol acima do Dó central, até o Ré com o mindinho. O Fá# (preta) fica logo abaixo do Sol: o polegar estica até ele. Esquerda: mindinho no Sol grave, polegar no Ré.',{r:{66:'1*',67:1,69:2,71:3,72:4,74:5},l:{43:5,45:4,47:3,48:2,50:1}}),
+   {type:'fall',name:'Escada em Sol (direita)',bpm:72,text:'Com o esticão até o Fá#.',r:'G4.1 A4.2 B4.3 C5.4 D5.5:2 C5.4 B4.3 A4.2 G4.1 F#4.1 G4.1:2'},
+   {type:'fall',name:'Escada em Sol (esquerda)',bpm:72,text:'A esquerda no Sol grave.',l:'G2.5 A2.4 B2.3 C3.2 D3.1:2 C3.2 B2.3 A2.4 G2.5:2'},
+   {type:'fall',name:'Minueto do bosque',bpm:92,meter:3,text:'Um minueto original em 3 tempos, com as duas mãos.',r:MINUETO,l:MINUETO_L}
+  ]},
+ {id:'a23p',num:'23.1',phase:3,kind:'pratica',title:'Leitura em Sol',short:'Leitura em Sol',
+  desc:'Barras aleatórias na posição de Sol, cada mão separada, e depois o minueto em loop.',meta:'Não confundir o dedilhado com a posição de Dó.',
+  steps:[
+   {type:'fall',name:'1 minuto: direita em Sol',bpm:80,speed:.7,text:'Barras aleatórias na posição de Sol.',time:60,minAcc:.85,gen:{pool:[[67,1,'r'],[69,2,'r'],[71,3,'r'],[72,4,'r'],[74,5,'r'],[66,1,'r']],durs:[1,1,2],rests:[0,0,1]}},
+   {type:'fall',name:'1 minuto: esquerda em Sol',bpm:80,speed:.7,text:'Agora a esquerda.',time:60,minAcc:.85,gen:{pool:[[43,5,'l'],[45,4,'l'],[47,3,'l'],[48,2,'l'],[50,1,'l']],durs:[1,1,2],rests:[0,0,1]}},
+   {type:'fall',name:'Minueto em loop',bpm:92,speed:.8,meter:3,meta:true,noListen:true,text:'Três voltas do minueto.',r:MINUETO,l:MINUETO_L,loop:{goal:3,tol:1}}
+  ]},
+ {id:'a24',num:'24',phase:3,kind:'aula',title:'Chefão da Fase 3: o Tema da lenda',short:'Chefão: Lenda',
+  desc:'Um tema épico original que junta trocas de posição, tecla preta e as duas mãos.',
+  steps:[
+   {type:'fall',name:'Parte 1: posição de Dó',bpm:84,text:'A abertura, com a esquerda em notas longas.',r:LENDA_P1,l:LENDA_P1L},
+   {type:'fall',name:'Parte 2: posição de Fá',bpm:84,flats:true,text:'A direita muda para Fá, com o Si♭.',r:LENDA_P2,l:LENDA_P2L},
+   {type:'fall',name:'Parte 3: de volta ao Dó',bpm:84,flats:true,text:'Com um Mi♭ (preta) no caminho.',r:LENDA_P3,l:LENDA_P3L},
+   {type:'fall',name:'O tema inteiro',bpm:84,flats:true,text:'As três partes seguidas, no modo espera.',r:[LENDA_P1,LENDA_P2,LENDA_P3].join(' '),l:[LENDA_P1L,LENDA_P2L,LENDA_P3L].join(' ')},
+   {type:'fall',name:'Sem parar',bpm:84,flats:true,cont:true,noListen:true,text:'O tema inteiro, no tempo.',r:[LENDA_P1,LENDA_P2,LENDA_P3].join(' '),l:[LENDA_P1L,LENDA_P2L,LENDA_P3L].join(' ')}
+  ]},
+ {id:'a24p',num:'24.1',phase:3,kind:'pratica',title:'Cirurgia das transições',short:'Transições',
+  desc:'Isolar os 2 compassos mais difíceis (onde a mão muda de lugar), 10 loops neles, e depois a música inteira.',meta:'2 passadas completas a 100%.',
+  steps:[
+   {type:'fall',name:'10 loops na troca',bpm:84,speed:.8,flats:true,noListen:true,text:'O fim da parte 1 e o começo da parte 2: a mão vai do Dó para o Fá.',r:'E4.3:3 -:1 F4.1:2 C5.5:2',l:'C3.5:4 F3.2:4',loop:{goal:10}},
+   {type:'fall',name:'2 passadas a 100%',bpm:84,speed:1,flats:true,meta:true,noListen:true,text:'O tema inteiro, duas vezes seguidas.',r:[LENDA_P1,LENDA_P2,LENDA_P3].join(' '),l:[LENDA_P1L,LENDA_P2L,LENDA_P3L].join(' '),loop:{goal:2,tol:1,gap:2}}
+  ]}
+);
+
 /* ================= partituras ================= */
 const PC={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
 function parse(str,h){
@@ -671,7 +1011,7 @@ function parse(str,h){
   }
   return{ev,end:t};
 }
-const repsOf=p=>{if(p.reps)return p.reps;if(p.endless||p.listenOnly)return 1;const e=Math.max(parse(p.r,'r').end,parse(p.l,'l').end);return e<=24?3:e<=40?2:1};
+const repsOf=p=>{if(p.reps)return p.reps;if(p.loop||p.gen||p.listenOnly)return 1;const e=Math.max(parse(p.r,'r').end,parse(p.l,'l').end);return e<=24?3:e<=40?2:1};
 function buildPart(p){
   const a=parse(p.r,'r'),b=parse(p.l,'l'),map=new Map(),one=Math.max(a.end,b.end),reps=repsOf(p),gap=2;
   for(let k=0;k<reps;k++){const off=k*(one+gap);
@@ -686,7 +1026,7 @@ let run=null,cleanup=null;
 function openLesson(L,startAt=0){
   audio();run={L,i:0,scores:[],done:new Set()};
   $('home').classList.add('hidden');$('lesson').classList.remove('hidden');
-  $('lKick').textContent=L.kind==='aula'?`Aula ${L.num} · Fase 0`:L.kind==='pratica'?`Prática ${L.num} · Fase 0`:'Treino livre';
+  $('lKick').textContent=L.kind==='aula'?`Aula ${L.num} · Fase ${L.phase}`:L.kind==='pratica'?`Prática ${L.num} · Fase ${L.phase}`:'Treino livre';
   $('lTitle').textContent=L.title;
   showStep(Math.min(startAt,L.steps.length-1));
 }
@@ -739,7 +1079,7 @@ const RENDER={};
 
 /* ---- informação + checklist ---- */
 RENDER.info=s=>{
-  const wide=['mapgroups','mapC','demo','kbpos'].includes(s.ill);
+  const wide=['mapgroups','mapC','demo','kbpos','pos','durs'].includes(s.ill);
   const checks=s.check?`<ul class="check">${s.check.map((c,k)=>`<li><button data-k="${k}" aria-pressed="false"><span class="bx"></span><span>${esc(c)}</span></button></li>`).join('')}</ul>`:'';
   const tip=s.tip?`<div class="tip"><b>Dica</b><span>${esc(s.tip)}</span></div>`:'';
   const ill=`<div class="${s.ill==='hands'?'ill hands':wide?'mapbox':'ill'}" id="ill"></div>`;
@@ -753,6 +1093,8 @@ RENDER.info=s=>{
   else if(s.ill==='mapC'){const m=makeMap(host);for(let o=1;o<=7;o++)m.group('2-'+o,'g2');for(let c=24;c<=108;c+=12)m.add(c,'hl')}
   else if(s.ill==='kbpos'){const mk={};[1,2,3,4,5].forEach(f=>{mk[posOf('r',f)]={f,h:'r'};mk[posOf('l',f)]={f,h:'l'}});host.innerHTML=miniKb(mk)}
   else if(s.ill==='demo')stop=demoCanvas(host);
+  else if(s.ill==='pos'){const{mk,ms}=posMarks(s.pos);const[lo,hi]=rangeFor(ms);host.innerHTML=miniKb(mk,null,lo,hi)}
+  else if(s.ill==='durs')host.innerHTML=DUR_SVG;
   const btns=[...$('card').querySelectorAll('.check button')];
   const upd=()=>{if(btns.every(b=>b.getAttribute('aria-pressed')==='true'))complete(null)};
   btns.forEach(b=>b.onclick=()=>{b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');if(b.getAttribute('aria-pressed')==='true')ding(btns.filter(x=>x.getAttribute('aria-pressed')==='true').length-1);upd()});
@@ -761,18 +1103,26 @@ RENDER.info=s=>{
 };
 
 /* ---- teclado pequeno em SVG (Dó3 a Dó5) ---- */
-function miniKb(marks={},bar=null){
-  const whites=[];for(let m=48;m<=72;m++)if(!isBlack(m))whites.push(m);
+function miniKb(marks={},bar=null,lo=48,hi=72){
+  const whites=[];for(let m=lo;m<=hi;m++)if(!isBlack(m))whites.push(m);
   const W=30,top=bar?150:0,H=top+90,x=m=>whites.indexOf(m)*W;
   let s=`<svg viewBox="0 0 ${whites.length*W} ${H}" aria-hidden="true">`;
   if(bar){s+=`<rect x="0" y="0" width="${whites.length*W}" height="${top}" fill="#fff"/><line x1="0" y1="${top-1}" x2="${whites.length*W}" y2="${top-1}" stroke="#d2d2d7" stroke-width="2"/>`}
   for(const m of whites)s+=`<rect x="${x(m)+1}" y="${top}" width="${W-2}" height="88" rx="5" fill="#fff" stroke="#d2d2d7"/>`;
-  for(let m=48;m<=72;m++)if(isBlack(m))s+=`<rect x="${x(m-1)+W-9}" y="${top}" width="18" height="52" rx="3" fill="#1d1d1f"/>`;
-  for(const m in marks){const k=marks[m],cx=isBlack(m)?x(m-1)+W:x(+m)+W/2;s+=`<circle cx="${cx}" cy="${top+70}" r="12" fill="${k.h==='r'?RHC:LHC}"/><text x="${cx}" y="${top+70}" fill="#fff" font-family="${SF}" font-weight="700" font-size="14" text-anchor="middle" dominant-baseline="central">${k.f}</text>`}
+  for(let m=lo;m<=hi;m++)if(isBlack(m))s+=`<rect x="${x(m-1)+W-9}" y="${top}" width="18" height="52" rx="3" fill="#1d1d1f"/>`;
+  if(lo<=60&&hi>=60)s+=`<circle cx="${x(60)+W/2}" cy="${top+82}" r="2.5" fill="#1d1d1f"/>`;
+  for(const m in marks){const k=marks[m],cx=isBlack(+m)?x(m-1)+W:x(+m)+W/2,cy=isBlack(+m)?top+38:top+66;s+=`<circle cx="${cx}" cy="${cy}" r="12" fill="${k.h==='r'?RHC:LHC}" ${k.dash?'fill-opacity=".35" stroke="'+(k.h==='r'?RHC:LHC)+'" stroke-width="2" stroke-dasharray="3 3"':''}/><text x="${cx}" y="${cy}" fill="${k.dash?'#1d1d1f':'#fff'}" font-family="${SF}" font-weight="700" font-size="14" text-anchor="middle" dominant-baseline="central">${k.f}</text>`}
   if(bar){const bx=x(bar.m)+4,c=bar.h==='r'?RHC:LHC;s+=`<rect x="${bx}" y="${top-96}" width="${W-8}" height="94" rx="7" fill="${c}"/><text x="${bx+(W-8)/2}" y="${top-18}" fill="#fff" font-family="${SF}" font-weight="700" font-size="17" text-anchor="middle">${bar.f}</text>`}
   return s+'</svg>';
 }
-
+function posMarks(p){const mk={},ms=[];for(const h of['r','l'])for(const k in (p[h]||{})){const v=p[h][k];mk[k]={f:String(v).replace('*',''),h,dash:String(v).includes('*')};ms.push(+k)}return{mk,ms}}
+const DUR_SVG=`<svg viewBox="0 0 520 230" aria-label="Barras de 1, 2 e 4 tempos e duas colcheias">
+<line x1="0" y1="200" x2="520" y2="200" stroke="#d2d2d7" stroke-width="2"/>
+${[0,1,2,3,4].map(i=>`<line x1="0" y1="${200-i*45}" x2="520" y2="${200-i*45}" stroke="#e5e5ea" stroke-dasharray="4 4"/>`).join('')}
+<rect x="30" y="157" width="56" height="41" rx="9" fill="${RHC}"/><rect x="140" y="112" width="56" height="86" rx="9" fill="${RHC}"/><rect x="250" y="22" width="56" height="176" rx="9" fill="${RHC}"/>
+<rect x="380" y="180" width="56" height="18" rx="6" fill="${LHC}"/><rect x="380" y="158" width="56" height="18" rx="6" fill="${LHC}"/>
+<text x="58" y="222" text-anchor="middle" font-family="${SF}" font-size="14" font-weight="600" fill="#1d1d1f">1 tempo</text><text x="168" y="222" text-anchor="middle" font-family="${SF}" font-size="14" font-weight="600" fill="#1d1d1f">2 tempos</text><text x="278" y="222" text-anchor="middle" font-family="${SF}" font-size="14" font-weight="600" fill="#1d1d1f">4 tempos</text><text x="408" y="222" text-anchor="middle" font-family="${SF}" font-size="14" font-weight="600" fill="#1d1d1f">2 no mesmo tempo</text>
+</svg>`;
 /* ---- demonstração animada das cores ---- */
 function demoCanvas(host){
   host.innerHTML='<canvas style="width:100%;height:260px;display:block;border-radius:14px"></canvas>';
@@ -956,6 +1306,7 @@ RENDER.screenquiz=s=>{
 
 /* ---- reflexo de dedo ---- */
 RENDER.reflex=s=>{
+  buildKeyboard(48,72);
   const co=$('callout'),hud=$('hud');let cur=null,streakR=0,best=0,timer=null,timers=[],t0=0,doneR=false,active=false;
   $('tool').innerHTML=`<button id="tSkip">Pular</button>`;$('tSkip').onclick=skipStep;
   const help=()=>{const mk={};if(s.help)[1,2,3,4,5].forEach(f=>{mk[posOf('r',f)]={f,h:'r'};if(s.hands!=='r')mk[posOf('l',f)]={f,h:'l'}});paintKeys(mk)};
@@ -982,80 +1333,150 @@ RENDER.reflex=s=>{
 const fallBox=html=>{$('ovBox').innerHTML=html;$('ov').classList.remove('hidden')};
 const hideBox=()=>$('ov').classList.add('hidden');
 
+
 /* ================= barras caindo ================= */
 const cv=$('cv'),ctx=cv.getContext('2d');let F=null,wake=null;
 const SPEEDS=[.4,.5,.6,.7,.8,.9,1];let speed=SPEEDS.includes(prog.speed)?prog.speed:.6;
-const PRESS_OK=.2,PRESS_MAX=.45,REL_OK=.3;
+const PRESS_OK=.2,PRESS_MAX=.45,REL_OK=.3,SYNC_MS=80;
+const nameOf=m=>(F&&F.s.flats?FLATS:NAMES)[m%12];
+const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+
+/* notas que a etapa usa, para escolher a extensão do teclado */
+function stepNotes(s){
+  if(s.gen)return s.gen.pool.map(p=>p[0]);
+  const ms=[];for(const h of['r','l'])parse(s[h],h).ev.forEach(e=>e.notes.forEach(n=>ms.push(n.m)));return ms;
+}
+/* modelo de uma volta (sem repetições) */
+function onePass(s){const p=buildPart({...s,reps:1});p.groups.forEach(g=>g.notes.forEach(n=>n.g=g));return p}
+
 RENDER.fall=s=>{
-  F={s,running:false,mode:null,t:-3,groups:[],end:0,gi:0,wait:false,lit:new Map(),mistakes:0,relBad:0,bars:0,good:0,streak:0,best:0,pops:[]};
+  const[lo,hi]=rangeFor(stepNotes(s));buildKeyboard(lo,hi);
+  F={s,running:false,mode:null,t:-3,groups:[],end:0,gi:0,wait:false,lit:new Map(),mistakes:0,relBad:0,bars:0,good:0,streak:0,best:0,pops:[],vels:[]};
   const tl=$('tool');
-  tl.innerHTML=(s.speed?`<b style="min-width:auto;color:var(--mute);font-size:14px;padding:0 6px">Velocidade ${Math.round(s.speed*100)}%</b>`:`<button id="tS">−</button><b id="tV"></b><button id="tF">+</button>`)+`<button id="tSkip" style="font-size:15px">Pular</button>`;
+  tl.innerHTML=(s.speed?`<b style="min-width:auto;color:var(--mute);font-size:14px;padding:0 6px">Velocidade ${Math.round(s.speed*100)}%</b>`:`<button id="tS" aria-label="Mais devagar">−</button><b id="tV"></b><button id="tF" aria-label="Mais rápido">+</button>`)+`<button id="tSkip" style="font-size:15px">Pular</button>`;
   if(!s.speed){const sv=()=>$('tV').textContent=Math.round(speed*100)+'%';sv();
     $('tS').onclick=()=>{speed=SPEEDS[Math.max(0,SPEEDS.indexOf(speed)-1)];prog.speed=speed;save();sv()};
     $('tF').onclick=()=>{speed=SPEEDS[Math.min(SPEEDS.length-1,SPEEDS.indexOf(speed)+1)];prog.speed=speed;save();sv()}}
   $('tSkip').onclick=skipStep;
   handler={on:fallOn,off:fallOff};
-  const p=buildPart(s);const fm={};p.groups.forEach(g=>g.notes.forEach(n=>{if(!fm[n.m])fm[n.m]={f:n.f,h:n.h}}));F.fmap=fm;paintKeys(fm);
-  fallIntro('intro');
+  const fm={};if(s.gen)s.gen.pool.forEach(([m,f,h])=>{if(!fm[m])fm[m]={f,h}});else onePass(s).groups.forEach(g=>g.notes.forEach(n=>{if(!fm[n.m])fm[n.m]={f:n.f,h:n.h}}));
+  F.fmap=fm;paintKeys(fm);
+  fallIntro('intro');resize();
   return()=>{F=null;hideBox();$('hud').classList.add('hidden');$('hint').classList.add('hidden');paintKeys({});tl.innerHTML=''};
 };
+function goalText(s){
+  if(s.loop)return` Meta: ${s.loop.goal} ${s.loop.goal>1?'voltas':'volta'} ${s.loop.tol?`com no máximo ${s.loop.tol} ${s.loop.tol>1?'erros':'erro'} cada`:'limpas'} seguidas.`;
+  if(s.time)return` Duração: ${s.time>=60?Math.round(s.time/60)+' minuto'+(s.time>=120?'s':''):s.time+' segundos'}${s.minAcc?`, acertando pelo menos ${Math.round(s.minAcc*100)}%`:''}.`;
+  if(s.goal)return` Meta: ${s.goal} barras certas seguidas.`;
+  const reps=repsOf(s);return reps>1?` Você vai tocar ${reps} vezes seguidas.`:'';
+}
 function fallIntro(kind){
-  const s=F.s,reps=repsOf(s),lb=`<span class="lb">${stepLabel()}</span>`;
+  const s=F.s,lb=`<span class="lb">${stepLabel()}</span>`;
   paintKeys(F.fmap||{});
+  const canListen=!s.noListen&&!s.gen;
   if(kind==='intro'){
-    const btns=s.listenOnly?`<button class="btn alt" id="bL">Assistir</button>`:s.noListen?`<button class="btn pri" id="bP">Começar</button>`:`<button class="btn alt" id="bL">Ouvir primeiro</button><button class="btn pri" id="bP">Tocar agora</button>`;
-    fallBox(`${lb}<h3>${esc(s.name)}</h3><p>${esc(s.text||'')}${reps>1?` Você vai tocar ${reps} vezes seguidas.`:''}</p><div class="row">${btns}</div>`);
+    const btns=s.listenOnly?`<button class="btn alt" id="bL">Assistir</button>`:!canListen?`<button class="btn pri" id="bP">Começar</button>`:`<button class="btn alt" id="bL">Ouvir primeiro</button><button class="btn pri" id="bP">Tocar agora</button>`;
+    fallBox(`${lb}<h3>${esc(s.name)}</h3><p>${esc(s.text||'')}${goalText(s)}</p><div class="row">${btns}</div>`);
   }else if(kind==='listened'){
-    if(s.listenOnly){complete(null);fallBox(`${lb}<h3>Entendeu as regras?</h3><p>Aperta quando encosta, segura enquanto passa, solta no espaço vazio. Na próxima etapa é a sua vez.</p><div class="row"><button class="btn alt" id="bL">Assistir de novo</button><button class="btn pri" id="bN">Continuar</button></div>`)}
-    else fallBox(`${lb}<h3>Sua vez!</h3><p>Agora toque você. ${s.cont?'A música não vai esperar.':'As barras esperam até você acertar cada uma.'}</p><div class="row"><button class="btn alt" id="bL">Ouvir de novo</button><button class="btn pri" id="bP">Tocar agora</button></div>`);
+    if(s.listenOnly){complete(null);fallBox(`${lb}<h3>Entendeu?</h3><p>${esc(s.after||'Na próxima etapa é a sua vez.')}</p><div class="row"><button class="btn alt" id="bL">Assistir de novo</button><button class="btn pri" id="bN">Continuar</button></div>`)}
+    else fallBox(`${lb}<h3>Sua vez!</h3><p>Agora toque você. ${s.cont||s.loop?'A música não vai esperar.':'As barras esperam até você acertar cada uma.'}</p><div class="row"><button class="btn alt" id="bL">Ouvir de novo</button><button class="btn pri" id="bP">Tocar agora</button></div>`);
   }
   $('bL')&&($('bL').onclick=()=>startFall('listen'));$('bP')&&($('bP').onclick=()=>startFall('play'));$('bN')&&($('bN').onclick=goNext);
 }
+const isCont=()=>!!(F.s.cont||F.s.loop||F.s.gen);
 function startFall(mode){
   audio();hideBox();const s=F.s;
-  Object.assign(F,{mode,running:true,t:-3,gi:0,wait:false,lit:new Map(),mistakes:0,relBad:0,bars:0,good:0,streak:0,best:0,pops:[]});
-  if(s.endless){F.groups=[];F.genT=0;F.end=Infinity;genMore()}else Object.assign(F,buildPart(s));
+  Object.assign(F,{mode,running:true,t:-3,gi:0,wait:false,lit:new Map(),mistakes:0,relBad:0,bars:0,good:0,streak:0,best:0,pops:[],vels:[],loops:[],clean:0,bestClean:0,beat:-99,play:0,bg:[],bgi:0});
+  if(mode==='play'&&(s.loop||s.gen)){F.groups=[];F.genT=0;F.end=Infinity;F.tpl=s.loop?onePass(s):null;genMore()}
+  else if(mode==='listen'&&s.loop){const p=onePass(s);Object.assign(F,p);addBg(0,1,p.end)}
+  else{const p=buildPart(s);Object.assign(F,p);p.groups.forEach(g=>g.notes.forEach(n=>n.g=g));const one=onePass(s).end;for(let k=0;k<(p.reps||1);k++)addBg(k*(one+2),1,one)}
   paintKeys({});hudF();
-  hint(mode==='listen'?(s.coach?'Acompanhe os avisos':'Ouça e veja os dedos'):s.cont?'A música não para: aperte na linha':'Toque quando a barra chegar na linha');
+  hint(mode==='listen'?(s.coach?'Acompanhe os avisos':'Ouça e veja os dedos'):isCont()?'A música não para: toque na linha':'Toque quando a barra chegar na linha');
   try{navigator.wakeLock?.request('screen').then(w=>wake=w).catch(()=>{})}catch(e){}
 }
-function genMore(){while(F.genT<F.t+9){const d=rnd([1,1,2,2,3,4]);F.groups.push({t:F.genT,notes:[{m:60,f:1,h:'r',d,t:F.genT,hit:false}]});F.genT+=d+rnd([1,1,2])}}
+function addBg(off){if(!F.s.bg)return;parse(F.s.bg,'b').ev.forEach(e=>F.bg.push({t:e.t+off,notes:e.notes}));F.bg.sort((a,b)=>a.t-b.t)}
+function genMore(){
+  const s=F.s;
+  while(F.genT<F.t+10){
+    if(s.loop){
+      const k=F.loops.length,one=F.tpl.end,off=F.genT;let n=0;
+      for(const g0 of F.tpl.groups){const g={t:g0.t+off,notes:[]};g.notes=g0.notes.map(x=>({...x,t:g0.t+off,hit:false,loop:k,g}));n+=g.notes.length;F.groups.push(g)}
+      F.loops.push({n,res:0,err:0,start:off,end:off+one,done:false});addBg(off);
+      F.genT+=one+(s.loop.gap||0);
+    }else{
+      const[m,f,h]=rnd(s.gen.pool),d=rnd(s.gen.durs||[1]);const g={t:F.genT,notes:[]};g.notes=[{m,f,h,d,t:F.genT,hit:false,g}];F.groups.push(g);
+      F.genT+=d+rnd(s.gen.rests||[0]);
+    }
+  }
+}
 function hint(t){const h=$('hint');if(!t){h.classList.add('hidden');return}h.textContent=t;h.classList.remove('hidden')}
-function hudF(){const s=F.s,h=$('hud');if(F.mode!=='play'||!(s.rel||s.goal)){h.classList.add('hidden');return}h.classList.remove('hidden');
-  h.innerHTML=s.goal?`<b>${F.streak}/${s.goal}</b><span>barras certas seguidas · melhor ${F.best}</span>`:`<b>${F.good}</b><span>barras no ponto${F.bars?' de '+F.bars:''}</span>`}
+function hudF(){
+  const s=F.s,h=$('hud');if(F.mode!=='play'){h.classList.add('hidden');return}
+  let html='';
+  if(s.time)html=`<b>${fmtT(Math.max(0,s.time-F.play))}</b><span>${F.bars?Math.round(F.good/F.bars*100)+'% certas':'tempo restante'}</span>`;
+  else if(s.loop)html=`<b>${F.clean}/${s.loop.goal}</b><span>voltas ${s.loop.tol?'boas':'limpas'} seguidas · melhor ${F.bestClean}</span>`;
+  else if(s.time)html=`<b>${fmtT(Math.max(0,s.time-F.play))}</b><span>${F.bars?Math.round(F.good/F.bars*100)+'% certas':'tempo restante'}</span>`;
+  else if(s.goal)html=`<b>${F.streak}/${s.goal}</b><span>barras certas seguidas · melhor ${F.best}</span>`;
+  else if(s.rel)html=`<b>${F.good}</b><span>barras no ponto${F.bars?' de '+F.bars:''}</span>`;
+  if(!html){h.classList.add('hidden');return}h.classList.remove('hidden');h.innerHTML=html;
+}
 const bpsNow=()=>F.s.bpm*(F.s.speed??speed)/60;
 function pop(m,text,c){if(!keys[m])return;const g=keyGeom(m);F.pops.push({x:g.x+g.w/2,text,c,t0:performance.now()})}
+const relOn=(n,src)=>src!=='mic'&&(F.s.rel===true||(F.s.rel==='l'&&n.h==='l'));
+function loopAt(t){return F.loops.find(L=>t>=L.start&&t<L.end)}
+function loopErr(n){const L=n&&n.loop!=null?F.loops[n.loop]:loopAt(F.t);if(L)L.err++}
 function resolveBar(n,ok){
-  if(n.res)return;n.res=true;F.bars++;if(ok){F.good++;F.streak++;F.best=Math.max(F.best,F.streak)}else F.streak=0;hudF();
-  if(F.s.goal&&F.streak>=F.s.goal&&F.mode==='play'){F.running=false;hint('');fanfare();complete(1);
-    fallBox(`<span class="lb">${stepLabel()}</span><div class="stars">${starStr(3)}</div><h3>Meta atingida!</h3><p>${F.s.goal} barras seguidas acertando o impacto e a soltura. Seu tempo de mão já está afinado.</p><div class="row"><button class="btn alt" id="bP">Jogar de novo</button><button class="btn pri" id="bN">Continuar</button></div>`);
-    $('bP').onclick=()=>startFall('play');$('bN').onclick=goNext}
+  if(n.res)return;n.res=true;F.bars++;if(ok){F.good++;F.streak++;F.best=Math.max(F.best,F.streak)}else F.streak=0;
+  if(n.loop!=null){const L=F.loops[n.loop];L.res++;if(!ok)L.err++}
+  hudF();
+  if(F.s.goal&&!F.s.loop&&F.streak>=F.s.goal&&F.mode==='play')winFall(`${F.s.goal} barras seguidas acertando o impacto e a soltura.`);
+}
+function winFall(msg){
+  F.running=false;hint('');fanfare();complete(1);
+  fallBox(`<span class="lb">${stepLabel()}</span><div class="stars">${starStr(3)}</div><h3>Meta atingida!</h3><p>${msg}${evenTxt()}</p><div class="row"><button class="btn alt" id="bP">Jogar de novo</button><button class="btn pri" id="bN">Continuar</button></div>`);
+  $('bP').onclick=()=>startFall('play');$('bN').onclick=goNext;
+}
+function evenTxt(){
+  if(F.vels.length<8)return'';const mean=F.vels.reduce((a,b)=>a+b,0)/F.vels.length,sd=Math.sqrt(F.vels.reduce((a,b)=>a+(b-mean)**2,0)/F.vels.length),cv=sd/mean;
+  return ` Volume dos dedos: ${cv<.12?'bem igual':cv<.2?'quase igual':'ainda desigual'} (variação de ${Math.round(cv*100)}%).`;
 }
 function judgeRel(n,err){
   const good=Math.abs(err)<=REL_OK;if(!good)F.relBad++;
   pop(n.m,good?'Soltou no ponto':err<0?'Soltou cedo':'Segurou demais',good?'#248a3d':'#ff3b30');
   if(!good)flashKey(n.m,'bad',200);resolveBar(n,n.pressGood&&good);
 }
-function fallOn(m,src){
-  if(!F||!F.running||F.mode!=='play')return;const t=F.t,bps=bpsNow(),relOn=F.s.rel&&src!=='mic';
-  if(F.s.cont){
-    let best=null,bd=1e9;for(const g of F.groups){if(g.t-t>PRESS_MAX*bps)break;for(const n of g.notes){if(n.hit||n.miss||n.m!==m)continue;const d=Math.abs(n.t-t);if(d<=PRESS_MAX*bps&&d<bd){bd=d;best=n}}}
-    if(!best){F.mistakes++;F.streak=0;hudF();flashKey(m,'bad',200);pop(m,'Fora da hora','#ff3b30');return}
-    const err=(t-best.t)/bps;best.hit=true;best.pressGood=Math.abs(err)<=PRESS_OK;best.down=true;
-    pop(m,Math.abs(err)<.08?'Perfeito!':best.pressGood?'No tempo':err<0?'Cedo':'Atrasado',best.pressGood?'#248a3d':'#ff3b30');flashKey(m,best.pressGood?'ok':'bad',200);
-    if(!relOn)resolveBar(best,best.pressGood);return}
+function checkSync(n){
+  const g=n.g;if(!F.s.sync||!g||g.synced)return;const hs=new Set(g.notes.map(x=>x.h));if(hs.size<2)return;
+  if(!g.notes.every(x=>x.hit))return;g.synced=true;
+  const ts=g.notes.map(x=>x.pt),d=Math.max(...ts)-Math.min(...ts);
+  if(d>SYNC_MS){pop(n.m,`Separou ${Math.round(d)} ms`,'#ff3b30');loopErr(n);F.streak=0}else pop(n.m,'Juntas!','#248a3d');
+}
+function fallOn(m,src,vel){
+  if(!F||!F.running||F.mode!=='play')return;const t=F.t,bps=bpsNow();
+  if(src==='midi'&&vel)F.vels.push(vel);
+  if(isCont()){
+    let best=null,bd=1e9;for(const g of F.groups){if(g.t-t>PRESS_MAX*bps)break;for(const n of g.notes){if(n.hit||n.miss)continue;const ok=src==='mic'?n.m%12===m%12:n.m===m;if(!ok)continue;const d=Math.abs(n.t-t);if(d<=PRESS_MAX*bps&&d<bd){bd=d;best=n}}}
+    if(!best){F.mistakes++;F.streak=0;loopErr(null);hudF();flashKey(m,'bad',200);pop(m,'Fora da hora','#ff3b30');return}
+    const err=(t-best.t)/bps;best.hit=true;best.pt=performance.now();best.src=src;best.pressGood=Math.abs(err)<=PRESS_OK;best.down=true;
+    pop(best.m,Math.abs(err)<.08?'Perfeito!':best.pressGood?'No tempo':err<0?'Cedo':'Atrasado',best.pressGood?'#248a3d':'#ff3b30');flashKey(best.m,best.pressGood?'ok':'bad',200);
+    checkSync(best);
+    if(!relOn(best,src))resolveBar(best,best.pressGood);return}
   const g=F.groups[F.gi];if(!g)return;
   const n=g.notes.find(n=>!n.hit&&(src==='mic'?n.m%12===m%12:n.m===m));
-  if(n&&g.t-t<.6){n.hit=true;n.down=true;n.pressGood=true;flashKey(n.m,'ok',220);if(g.notes.every(x=>x.hit)){F.gi++;F.wait=false}if(!relOn)resolveBar(n,true)}
+  if(n&&g.t-t<.6){n.hit=true;n.down=true;n.src=src;n.pressGood=true;n.pt=performance.now();flashKey(n.m,'ok',220);if(g.notes.every(x=>x.hit)){F.gi++;F.wait=false}if(!relOn(n,src))resolveBar(n,true)}
   else if(g.t-t<1.2&&!g.notes.some(x=>x.m===m)){F.mistakes++;flashKey(m,'bad',220);pop(m,'Ops','#ff3b30')}
 }
 function fallOff(m,src){
-  if(!F||!F.running||F.mode!=='play'||!F.s.rel||src==='mic')return;
+  if(!F||!F.running||F.mode!=='play')return;
   let n=null;for(const g of F.groups)for(const x of g.notes)if(x.down&&x.m===m)n=x;
-  if(!n)return;n.down=false;judgeRel(n,(F.t-(n.t+n.d))/bpsNow());
+  if(!n)return;n.down=false;if(relOn(n,n.src))judgeRel(n,(F.t-(n.t+n.d))/bpsNow());
 }
+function click(accent){bell(accent?1760:1320,0,accent?.12:.07,.12);muteMic(90)}
 function tickFall(dt){
   const s=F.s,bps=bpsNow(),step=dt*bps;
+  // metrônomo e acompanhamento
+  if(F.t>=0){const b=Math.floor(F.t+1e-6);if(b!==F.beat){F.beat=b;if(s.click&&(!F.wait))click(b%(s.meter||4)===0)}}
+  if(prog.src!=='mic')while(F.bgi<F.bg.length&&F.bg[F.bgi].t<=F.t){const e=F.bg[F.bgi++];if(!F.wait||e.t>=F.t-.05)e.notes.forEach(n=>tone(n.m,n.d/bps,.11))}
   if(F.mode==='listen'){
     F.t+=step;
     for(const g of F.groups)if(!g.played&&F.t>=g.t){g.played=true;g.notes.forEach(n=>{muteMic(n.d/bps*1000+600);tone(n.m,n.d/bps);F.lit.set(n.m,{until:g.t+n.d,n})})}
@@ -1063,56 +1484,78 @@ function tickFall(dt){
     if(F.t>=F.end+.6){F.running=false;hint('');fallIntro('listened')}
     return;
   }
-  if(s.cont){
-    F.t+=step;if(s.endless){genMore();F.groups=F.groups.filter(g=>g.t>F.t-6)}
+  if(isCont()){
+    F.t+=step;if(F.t>0)F.play+=dt;
+    if(s.loop||s.gen){genMore();const cut=F.t-8;if(F.groups.length&&F.groups[0].t<cut)F.groups=F.groups.filter(g=>g.t>=cut)}
     for(const g of F.groups){if(g.t>F.t)break;for(const n of g.notes){if(!n.hit&&!n.miss&&F.t-n.t>PRESS_MAX*bps){n.miss=true;F.mistakes++;pop(n.m,'Perdeu','#ff3b30');resolveBar(n,false)}}}
   }else{
     const g=F.groups[F.gi];
     if(g){if(F.t+step>=g.t){F.t=g.t;F.wait=true}else F.t+=step}else F.t=Math.min(F.end,F.t+step);
   }
   if(!F||!F.running)return;
-  if(s.rel)for(const g of F.groups){if(g.t>F.t)break;for(const n of g.notes)if(n.down&&F.t-(n.t+n.d)>REL_OK*bps){n.down=false;judgeRel(n,REL_OK+.01)}}
+  for(const g of F.groups){if(g.t>F.t)break;for(const n of g.notes)if(n.down&&relOn(n,n.src)&&F.t-(n.t+n.d)>REL_OK*bps){n.down=false;judgeRel(n,REL_OK+.01)}}
   if(!F||!F.running)return;
+  // avaliação das voltas
+  if(s.loop){
+    const lag=(PRESS_MAX+REL_OK)*bps+.1;
+    for(const L of F.loops){if(L.done||F.t<L.end+lag)continue;L.done=true;
+      const ok=L.err<=(s.loop.tol||0)&&L.res>=L.n;
+      if(ok){F.clean++;F.bestClean=Math.max(F.bestClean,F.clean);ding(Math.min(F.clean,12))}else{F.clean=0;bell(330,0,.12,.5)}
+      hudF();if(F.clean>=s.loop.goal){winFall(`${s.loop.goal} ${s.loop.goal>1?'voltas seguidas':'volta'} ${s.loop.tol?'dentro do limite de erros':'sem erro'}.`);return}}
+  }
+  if(s.time&&F.play>=s.time){finishTime();return}
+  if(s.time&&Math.floor(F.play*4)!==F.hudTick){F.hudTick=Math.floor(F.play*4);hudF()}
   const tgt={};
-  if(s.cont){for(const g of F.groups){if(g.t-F.t>1)break;for(const n of g.notes)if(!n.miss&&F.t<n.t+n.d)tgt[n.m]=n}}
+  if(isCont()){for(const g of F.groups){if(g.t-F.t>1)break;for(const n of g.notes)if(!n.miss&&F.t<n.t+n.d)tgt[n.m]=n}}
   else{const g=F.groups[F.gi];if(g&&g.t-F.t<1.5)g.notes.forEach(n=>{if(!n.hit)tgt[n.m]=n})}
   paintKeys(tgt);
-  if(!s.cont){const g=F.groups[F.gi];
-    if(F.wait&&g)hint('Esperando: '+g.notes.filter(n=>!n.hit).map(n=>NAMES[n.m%12]+' (dedo '+n.f+(n.h==='l'?', esquerda':'')+')').join(' + '));else if(F.t>0)hint('');
-    const holding=s.rel&&F.groups.some(g=>g.notes.some(n=>n.down));
+  if(!isCont()){const g=F.groups[F.gi];
+    if(F.wait&&g)hint('Esperando: '+g.notes.filter(n=>!n.hit).map(n=>nameOf(n.m)+' (dedo '+n.f+(n.h==='l'?', esquerda':'')+')').join(' + '));else if(F.t>0)hint('');
+    const holding=F.groups.some(g=>g.notes.some(n=>n.down&&relOn(n,n.src)));
     if(!g&&F.t>=F.end&&!holding)finishFall()}
-  else if(F.t>0)hint('');
-  if(s.cont&&!s.endless&&F.t>=F.end+1)finishFall();
+  else{if(F.t>0)hint('');if(!s.loop&&!s.gen&&F.t>=F.end+1)finishFall()}
 }
 function finishFall(){
   F.running=false;hint('');const s=F.s;
   const total=F.groups.reduce((a,g)=>a+g.notes.length,0)||1;
-  const score=Math.max(0,Math.min(1,(s.rel?F.good:total-F.mistakes*.5)/total-(s.rel?F.mistakes*.5/total:0)));
+  const relish=s.rel===true;
+  const score=Math.max(0,Math.min(1,(relish?F.good:F.good-F.mistakes*.5)/total-(relish?F.mistakes*.5/total:0)));
   complete(score);const st=score>=.9?3:score>=.7?2:1;
-  const det=s.rel?`${F.good} de ${total} barras com impacto e soltura no ponto${F.mistakes?`, ${F.mistakes} ${F.mistakes===1?'tecla errada':'teclas erradas'}`:''}.`:`${total} notas, ${F.mistakes} ${F.mistakes===1?'erro':'erros'}.`;
-  fallBox(`<span class="lb">${stepLabel()}</span><div class="stars">${starStr(st)}</div><h3>${st===3?'Perfeito!':st===2?'Muito bem!':'Etapa feita!'}</h3><p>${det} ${st<3?(s.rel&&F.relBad?'Preste atenção no fim da barra: a soltura é tão importante quanto o ataque.':'Repetir é o que fixa o movimento.'):''}</p><div class="row"><button class="btn" id="bP">Repetir</button><button class="btn pri" id="bN">Continuar</button></div>`);
+  const det=relish?`${F.good} de ${total} barras com impacto e soltura no ponto${F.mistakes?`, ${F.mistakes} ${F.mistakes===1?'tecla errada':'teclas erradas'}`:''}.`:`${total} notas, ${F.mistakes+(total-F.good)} ${F.mistakes+(total-F.good)===1?'erro':'erros'}.`;
+  fallBox(`<span class="lb">${stepLabel()}</span><div class="stars">${starStr(st)}</div><h3>${st===3?'Perfeito!':st===2?'Muito bem!':'Etapa feita!'}</h3><p>${det} ${st<3?(F.relBad?'Preste atenção no fim da barra: a soltura é tão importante quanto o ataque.':'Repetir é o que fixa o movimento.'):''}</p><div class="row"><button class="btn" id="bP">Repetir</button><button class="btn pri" id="bN">Continuar</button></div>`);
+  $('bP').onclick=()=>startFall('play');$('bN').onclick=goNext;
+}
+function finishTime(){
+  const s=F.s,acc=F.bars?F.good/F.bars:0,pass=acc>=(s.minAcc||0);
+  if(pass){winFall(`${fmtT(s.time)} tocando, ${Math.round(acc*100)}% de barras certas.`);return}
+  F.running=false;hint('');complete(acc);
+  fallBox(`<span class="lb">${stepLabel()}</span><h3>${Math.round(acc*100)}% certas</h3><p>A meta é ${Math.round((s.minAcc||0)*100)}%. Respire, solte os ombros e tente de novo.${evenTxt()}</p><div class="row"><button class="btn pri" id="bP">Tentar de novo</button><button class="btn" id="bN">Continuar mesmo assim</button></div>`);
   $('bP').onclick=()=>startFall('play');$('bN').onclick=goNext;
 }
 function stopEndless(){
-  if(!F||!F.running)return;F.running=false;hint('');const s=F.s;complete(Math.min(1,F.best/s.goal));
-  fallBox(`<span class="lb">${stepLabel()}</span><h3>Melhor sequência: ${F.best}</h3><p>A meta é ${s.goal} seguidas. Respire, solte os ombros e tente de novo: a constância vem com a repetição.</p><div class="row"><button class="btn pri" id="bP">Tentar de novo</button><button class="btn" id="bN">Continuar mesmo assim</button></div>`);
+  if(!F||!F.running)return;F.running=false;hint('');const s=F.s;
+  const best=s.loop?F.bestClean:F.best,goal=s.loop?s.loop.goal:s.goal||1;complete(Math.min(1,best/goal));
+  fallBox(`<span class="lb">${stepLabel()}</span><h3>Melhor sequência: ${best}</h3><p>A meta é ${goal} ${s.loop?'voltas':'barras'} seguidas. A constância vem com a repetição: tente de novo quando quiser.</p><div class="row"><button class="btn pri" id="bP">Tentar de novo</button><button class="btn" id="bN">Continuar mesmo assim</button></div>`);
   $('bP').onclick=()=>startFall('play');$('bN').onclick=goNext;
 }
 function resize(){const r=$('stage').getBoundingClientRect(),dpr=devicePixelRatio||1;cv.width=r.width*dpr;cv.height=r.height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);drawFall()}
 function drawFall(){
-  const W=cv.clientWidth,H=cv.clientHeight;ctx.clearRect(0,0,W,H);if(!F||$('stage').classList.contains('hidden'))return;
+  const W=cv.clientWidth,H=cv.clientHeight;ctx.clearRect(0,0,W,H);if(!F||$('stage').classList.contains('hidden')||!keys[LO])return;
   for(let m=LO;m<=HI;m+=12){const k=keyGeom(m);ctx.fillStyle='rgba(0,0,0,.07)';ctx.fillRect(k.x,0,1,H)}
-  const c=keyGeom(60);ctx.fillStyle='rgba(0,0,0,.035)';ctx.fillRect(c.x,0,c.w,H);
-  const ppb=H/3.6,t=F.t;
+  if(keys[60]){const c=keyGeom(60);ctx.fillStyle='rgba(0,0,0,.035)';ctx.fillRect(c.x,0,c.w,H)}
+  const ppb=H/3.6,t=F.t,meter=F.s.meter||4;
+  // linhas de compasso
+  if(F.running||F.groups.length){const first=Math.ceil(t/meter)*meter;for(let mt=Math.max(0,first);mt<t+4;mt+=meter){const y=H-(mt-t)*ppb;ctx.fillStyle='rgba(0,0,0,.08)';ctx.fillRect(0,y,W,1)}}
   for(const g of F.groups){
     if(g.t-t>4)break;
     for(const n of g.notes){
+      if(!keys[n.m])continue;
       const k=keyGeom(n.m),yb=H-(g.t-t)*ppb,h=Math.max(18,n.d*ppb-6),y=yb-h;
       if(y>H)continue;const pad=k.black?2:5,x=k.x+pad,w=k.w-pad*2;
       ctx.globalAlpha=n.res||n.miss?.3:1;ctx.fillStyle=n.miss?'#ff3b30':n.h==='r'?RHC:LHC;rr(ctx,x,y,w,h,8);ctx.fill();
       if(n.down){ctx.fillStyle='rgba(255,255,255,.35)';rr(ctx,x,Math.max(y,0),w,Math.min(h,H-Math.max(y,0)),8);ctx.fill()}
       ctx.fillStyle='rgba(255,255,255,.28)';rr(ctx,x+3,y+3,w-6,Math.min(10,h/3),4);ctx.fill();
-      if(h>26&&w>18){ctx.fillStyle='#fff';ctx.font='700 '+Math.min(20,w*.55)+'px '+SF;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(n.f,x+w/2,yb-Math.min(16,h/2))}
+      if(h>26&&w>16){ctx.fillStyle='#fff';ctx.font='700 '+Math.min(20,w*.55)+'px '+SF;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(n.f,x+w/2,yb-Math.min(16,h/2))}
       ctx.globalAlpha=1;
     }
   }
@@ -1124,10 +1567,13 @@ function drawFall(){
     else if(ns.some(n=>t>=n.t+n.d&&t<n.t+n.d+1.2)){cap='Solte';col=LHC}
     if(cap&&t>=0){const fs=Math.min(52,W*.055),cx=W*.24,cy=H*.34;ctx.font='700 '+fs+'px '+SF;ctx.textAlign='center';ctx.textBaseline='middle';const tw=ctx.measureText(cap).width+fs*1.2;ctx.fillStyle='#fff';ctx.shadowColor='rgba(0,0,0,.1)';ctx.shadowBlur=18;rr(ctx,cx-tw/2,cy-fs*.85,tw,fs*1.7,fs*.85);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke();ctx.fillStyle=col;ctx.fillText(cap,cx,cy+2)}
   }
+  if(F.running&&F.s.count&&t>=0){const b=Math.floor(t)%meter+1,cx=70,cy=F.s.loop||F.s.rel?150:82;ctx.fillStyle='#fff';ctx.shadowColor='rgba(0,0,0,.08)';ctx.shadowBlur=16;rr(ctx,cx-48,cy-46,96,104,22);ctx.fill();ctx.shadowBlur=0;
+    ctx.font='700 56px '+SF;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=b===1?'#ff9f0a':'#1d1d1f';ctx.fillText(String(b),cx,cy-4);ctx.font='600 11px '+SF;ctx.fillStyle='#6e6e73';ctx.fillText('conte alto',cx,cy+38)}
   const now=performance.now();F.pops=F.pops.filter(p=>now-p.t0<900);
   for(const p of F.pops){const a=(now-p.t0)/900;ctx.globalAlpha=1-a;ctx.fillStyle=p.c;ctx.font='700 18px '+SF;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(p.text,p.x,H-30-a*50);ctx.globalAlpha=1}
   if(F.running&&t<0){ctx.fillStyle='#1d1d1f';ctx.font='700 80px '+SF;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(Math.ceil(-t)),W/2,H*.42)}
-  if(F.running&&F.s.endless&&!$('tStop')){const b=document.createElement('button');b.id='tStop';b.textContent='Parar';b.style.fontSize='15px';b.onclick=stopEndless;$('tool').prepend(b)}
+  if(F.running&&F.mode==='play'&&(F.s.loop||F.s.gen)&&!$('tStop')){const b=document.createElement('button');b.id='tStop';b.textContent='Parar';b.style.fontSize='15px';b.onclick=stopEndless;$('tool').prepend(b)}
+  if(!F.running&&$('tStop'))$('tStop').remove();
 }
 
 /* ================= tela principal ================= */
@@ -1153,13 +1599,15 @@ function renderHome(){
   $('contD').textContent=nx?nx.desc:'Revise qualquer aula ou toque uma música no treino livre.';
   $('continue').textContent=nx?(Object.keys(prog.done).length?'Continuar':'Começar'):'Treino livre';
   $('continue').onclick=()=>nx?openLesson(nx):$('shelf').scrollIntoView({behavior:'smooth'});
-  $('lessons').innerHTML=MAIN.map((l,i)=>{const st=prog.done[l.id]||0;
+  const byPhase=PHASES.filter(p=>MAIN.some(l=>l.phase===p.n));
+  $('phaseSecs').innerHTML=byPhase.map(p=>`<section><div class="sec"><span class="ey">Fase ${p.n}</span><h2>${esc(p.title)}</h2><p>${esc(p.d)}</p></div><div class="grid">${
+    MAIN.map((l,i)=>l.phase!==p.n?'':(()=>{const st=prog.done[l.id]||0;
     return `<button class="card ${l.kind==='pratica'?'p':''} ${st?'done':''}" data-i="${i}">${i===ni?'<span class="tag">Próxima</span>':''}
       <span class="top"><span class="badge">${st?'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>':esc(l.num)}</span><span class="kind">${l.kind==='aula'?'Aula '+esc(l.num):'Prática '+esc(l.num)}</span></span>
       <h3>${esc(l.title)}</h3><p>${esc(l.desc)}</p>
-      <span class="bot"><span>${l.steps.length} etapas</span><span class="stars">${starStr(st)}</span></span></button>`}).join('');
-  $('lessons').querySelectorAll('.card').forEach(b=>b.onclick=()=>openSheet(MAIN[+b.dataset.i]));
-  $('locked').innerHTML=PHASES.map(p=>`<div class="region"><span class="n">Fase ${p.n}</span><h3>${esc(p.title)}</h3><p>${esc(p.d)}</p><span class="e">${p.steps} etapas</span></div>`).join('');
+      <span class="bot"><span>${l.steps.length} ${l.steps.length>1?'etapas':'etapa'}</span><span class="stars">${starStr(st)}</span></span></button>`})()).join('')}</div></section>`).join('');
+  $('phaseSecs').querySelectorAll('.card').forEach(b=>b.onclick=()=>openSheet(MAIN[+b.dataset.i]));
+  $('locked').innerHTML=PHASES.filter(p=>!MAIN.some(l=>l.phase===p.n)).map(p=>`<div class="region"><span class="n">Fase ${p.n}</span><h3>${esc(p.title)}</h3><p>${esc(p.d)}</p><span class="e">${p.steps} etapas</span></div>`).join('');
   $('shelf').innerHTML=EXTRAS.map((l,i)=>`<button class="song" data-i="${i}"><span class="n">${l.steps.length} ${l.steps.length>1?'partes':'parte'}</span><h3>${esc(l.title)}</h3><p>${esc(l.desc)}</p><span class="stars">${starStr(prog.done[l.id]||0)}</span></button>`).join('');
   $('shelf').querySelectorAll('.song').forEach(b=>b.onclick=()=>openLesson(EXTRAS[+b.dataset.i]));
 }
@@ -1168,7 +1616,7 @@ addEventListener('resize',()=>{if(!$('stage').classList.contains('hidden'))resiz
 /* ---- ficha da aula ---- */
 function openSheet(L){
   const st=prog.done[L.id]||0;
-  $('sheet').innerHTML=`<span class="kind">${L.kind==='aula'?'Aula':'Prática'} ${esc(L.num)} · Fase 0${st?` · <span class="stars">${starStr(st)}</span>`:''}</span>
+  $('sheet').innerHTML=`<span class="kind">${L.kind==='aula'?'Aula':'Prática'} ${esc(L.num)} · Fase ${L.phase}${st?` · <span class="stars">${starStr(st)}</span>`:''}</span>
    <h2>${esc(L.title)}</h2><p class="d">${esc(L.desc)}</p>
    ${L.meta?`<div class="meta"><b>Meta</b>${esc(L.meta)}</div>`:''}
    <ol class="steps">${L.steps.map((s,k)=>`<li><i>${k+1}</i><span>${esc(s.title||s.name)}</span><em>${TYPE_LABEL[s.type]}</em></li>`).join('')}</ol>
@@ -1203,13 +1651,14 @@ $('resetYes').onclick=()=>{prog.done={};prog.stars={};prog.days=[];prog.best={};
 /* ================= início ================= */
 const snap=()=>window.claude?.hot?.snapshot?.(()=>({lesson:run?run.L.id:null,step:run?Math.max(0,run.i):0}));
 let lastTs=0;
-function loop(ts){const dt=Math.min(.05,(ts-lastTs)/1000||0);lastTs=ts;micTick(ts);micMeter(ts);if(F&&F.running)tickFall(dt);if(F)drawFall();requestAnimationFrame(loop)}
-heroPic();buildKeyboard();renderSrc();renderToggles();setStatus(true,'Toque');$('srcMsg').textContent=SRC_MSG.touch;renderHome();
+const TS=location.search.includes('fast')?4:1;
+function loop(ts){const dt=Math.min(.05,(ts-lastTs)/1000||0)*TS;lastTs=ts;micTick(ts);micMeter(ts);if(F&&F.running)tickFall(dt);if(F)drawFall();requestAnimationFrame(loop)}
+heroPic();initKeyboard();renderSrc();renderToggles();setStatus(true,'Toque');$('srcMsg').textContent=SRC_MSG.touch;renderHome();
 if(prog.src!=='touch'){pendingSrc=prog.src;$('srcMsg').textContent='Toque em qualquer lugar da tela para reativar o '+(prog.src==='midi'?'cabo':'microfone')+'.';setStatus(false,(prog.src==='midi'?'Cabo':'Microfone')+': toque para ativar')}
 const boot=d=>{if(d&&d.lesson){const L=[...MAIN,...EXTRAS].find(l=>l.id===d.lesson);if(L)openLesson(L,d.step||0)}};
 window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
 requestAnimationFrame(loop);
-if(location.search.includes('test'))window.__pt={noteOn,noteOff,get F(){return F},get run(){return run},MAIN,mic,chooseSource,get micOn(){return micOn}};
+if(location.search.includes('test'))window.__pt={open:(id,st)=>openLesson([...MAIN,...EXTRAS].find(l=>l.id===id),st),parse,buildPart,noteOn,noteOff,get F(){return F},get run(){return run},MAIN,mic,chooseSource,get micOn(){return micOn}};
 
 }
 
